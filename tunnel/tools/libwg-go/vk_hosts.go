@@ -99,8 +99,8 @@ var vkHosts = &VkHosts{
 // старте прокси. В отличие от статического списка VK-доменов выше, эти адреса
 // не вшиты в код: у каждого клиента свой, в репозитории их нет.
 var endpointBaseline = struct {
-	mu   sync.RWMutex
-	ips  map[string]string // домен → IP
+	mu  sync.RWMutex
+	ips map[string]string // домен → IP
 }{ips: make(map[string]string)}
 
 // dnsRetryCooldown — как часто перепроверять DNS после отказа, пока в кэше
@@ -203,11 +203,11 @@ func (vh *VkHosts) shouldAttemptDNS(domain string, now time.Time) bool {
 // Resolve выбирает лучший IP для домена
 //
 // Логика:
-// 1. Если DNS стоит пробовать — резолвнуть через hostCache.ResolveAll
-//    (cascading DNS: system → Yandex → Google, возвращает ВСЕ A-записи)
-//    Если удалось — обновить dynamic всеми IP + вернуть лучший по метрикам
-// 2. Если DNS не работает — выбрать лучший из dynamic + baseline по метрикам
-//    (кэш последнего успешного резолва + адрес из настроек туннеля)
+//  1. Если DNS стоит пробовать — резолвнуть через hostCache.ResolveAll
+//     (cascading DNS: system → Yandex → Google, возвращает ВСЕ A-записи)
+//     Если удалось — обновить dynamic всеми IP + вернуть лучший по метрикам
+//  2. Если DNS не работает — выбрать лучший из dynamic + baseline по метрикам
+//     (кэш последнего успешного резолва + адрес из настроек туннеля)
 func (vh *VkHosts) Resolve(ctx context.Context, domain string) (string, error) {
 	// 1. Попытка через DNS (cascading resolver, все A-записи)
 	vh.mu.RLock()
@@ -319,6 +319,52 @@ func mergeUnique(a, b []string) []string {
 		}
 	}
 	return result
+}
+
+// rankedIPs возвращает все известные IP домена, отсортированные по убыванию
+// score (лучший первым). Используется dial-fallback'ом: если лучший IP не
+// отвечает, пробуем следующий, а не роняем весь HTTP-запрос.
+func (vh *VkHosts) rankedIPs(domain string) []string {
+	ips := vh.allIPs(domain)
+
+	type scored struct {
+		ip    string
+		score float64
+	}
+	out := make([]scored, 0, len(ips))
+
+	vh.mu.RLock()
+	for _, ip := range ips {
+		if m, exists := vh.metrics[metricKey(domain, ip)]; exists {
+			s := m.Score()
+			if s > 0 {
+				out = append(out, scored{ip, s})
+			}
+		} else {
+			// Нет метрики — базовый приоритет ниже проверенных, но пробуем.
+			out = append(out, scored{ip, 0.5 * (1000.0 / (200.0 + 1.0))})
+		}
+	}
+	vh.mu.RUnlock()
+
+	// стабилизирующий sort: по score убыванию, при равенстве — как в allIPs
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0 && out[j].score > out[j-1].score; j-- {
+			out[j], out[j-1] = out[j-1], out[j]
+		}
+	}
+
+	result := make([]string, 0, len(out))
+	for _, s := range out {
+		result = append(result, s.ip)
+	}
+	return result
+}
+
+// ResolveRanked возвращает все известные IP домена по убыванию score
+// (fallback-диал: caller пробует по очереди, пока какой-нибудь не ответит).
+func (vh *VkHosts) ResolveRanked(domain string) []string {
+	return vh.rankedIPs(domain)
 }
 
 // UpdateDynamic обновляет dynamic IP-список для домена (из DNS ответа)

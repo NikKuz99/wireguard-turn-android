@@ -26,9 +26,9 @@ import (
 	"unsafe"
 
 	fhttp "github.com/bogdanfinn/fhttp"
+	"github.com/google/uuid"
 	tlsclient "github.com/kiper292/tls-client"
 	"github.com/kiper292/tls-client/profiles"
-	"github.com/google/uuid"
 )
 
 // VKCredentials stores VK API client credentials
@@ -112,20 +112,43 @@ func getCustomDialContext(ctx context.Context, network, addr string) (net.Conn, 
 		return dialer.DialContext(ctx, network, addr)
 	}
 
-	resolvedIP, err := vkHosts.Resolve(ctx, host)
-	if err != nil {
-		return nil, fmt.Errorf("DNS resolution failed for %s: %w", host, err)
+	// Задача 98 (мобильные сети): один «лучший» IP может быть недоступен с
+	// текущей сети (selective-фильтры оператора), а RecordFailure буферизуется
+	// до первого успеха — без fallback метрики не сходятся и каждый запрос
+	// снова выбирает мёртвый IP и горит полным клиентским таймаутом.
+	// Пробуем IP по убыванию score, каждый — с коротким per-IP таймаутом.
+	candidates := vkHosts.ResolveRanked(host)
+	if len(candidates) == 0 {
+		// Совсем нет известных IP — последняя попытка через Resolve (DNS-каскад).
+		resolvedIP, err := vkHosts.Resolve(ctx, host)
+		if err != nil {
+			return nil, fmt.Errorf("DNS resolution failed for %s: %w", host, err)
+		}
+		candidates = []string{resolvedIP}
+	}
+	if len(candidates) > 4 {
+		candidates = candidates[:4]
 	}
 
 	dialer := getCustomNetDialer()
-	start := time.Now()
-	conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(resolvedIP, port))
-	if err != nil {
-		vkHosts.RecordFailure(host, resolvedIP)
-		return nil, err
+	var lastErr error
+	for _, ip := range candidates {
+		perIpCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+		start := time.Now()
+		conn, err := dialer.DialContext(perIpCtx, network, net.JoinHostPort(ip, port))
+		cancel()
+		if err == nil {
+			vkHosts.RecordSuccess(host, ip, time.Since(start))
+			return conn, nil
+		}
+		vkHosts.RecordFailure(host, ip)
+		lastErr = err
+		turnLog("[DIAL] %s:%s via %s failed (%v), trying next IP", host, port, ip, err)
 	}
-	vkHosts.RecordSuccess(host, resolvedIP, time.Since(start))
-	return conn, nil
+	if len(candidates) == 1 {
+		return nil, lastErr
+	}
+	return nil, fmt.Errorf("all %d known IPs for %s failed: %w", len(candidates), host, lastErr)
 }
 
 // fetchVkCreds performs the actual VK/OK API calls to fetch credentials
@@ -138,7 +161,7 @@ func fetchVkCreds(ctx context.Context, link string) (string, string, string, err
 		tlsclient.WithDialer(getCustomNetDialer()),
 		tlsclient.WithDialContext(getCustomDialContext),
 	)
-	
+
 	if err != nil {
 		return "", "", "", fmt.Errorf("failed to create tlsclient: %w", err)
 	}
@@ -271,7 +294,7 @@ func getTokenChain(ctx context.Context, link string, creds VKCredentials, client
 	manualCaptcha := false
 	autoCaptchaSliderPOC := true
 	streamID := 0
-	
+
 	var token2 string
 	for attempt := 0; ; attempt++ {
 		resp, err = doRequest(data, urlAddr)
@@ -324,24 +347,24 @@ func getTokenChain(ctx context.Context, link string, creds VKCredentials, client
 					}
 				case captchaSolveModeManual:
 					turnLog("[STREAM %d] [Captcha] Triggering manual captcha fallback...", streamID)
-				
+
 					// Step 2: Fall back to WebView
 					turnLog("[Captcha] Attempt 3. Web view solving...")
 					turnLog("[Captcha] Opening WebView for manual solving...")
 					redirectURICStr := C.CString(captchaErr.RedirectURI)
 					defer C.free(unsafe.Pointer(redirectURICStr))
-				
+
 					cToken := C.requestCaptcha(redirectURICStr)
 					if cToken == nil {
 						solveErr = fmt.Errorf("WebView captcha solving failed: returned nil token")
 					}
 					defer C.free(unsafe.Pointer(cToken))
-				
+
 					successToken = C.GoString(cToken)
 					if successToken == "" {
 						solveErr = fmt.Errorf("WebView captcha solving failed: returned empty token")
 					} else {
-						solveErr = nil;
+						solveErr = nil
 						turnLog("[Captcha] WebView solution SUCCESS! Got success_token")
 					}
 				}
@@ -383,12 +406,12 @@ func getTokenChain(ctx context.Context, link string, creds VKCredentials, client
 			}
 			return "", "", "", fmt.Errorf("VK API error: %v", errObj)
 		}
-		
+
 		responseRaw, okLoop := resp["response"]
 		if !okLoop {
 			return "", "", "", fmt.Errorf("invalid response structure for token2: 'response' not found, response: %v", resp)
 		}
-		
+
 		respMap, okLoop := responseRaw.(map[string]interface{})
 		if !okLoop {
 			return "", "", "", fmt.Errorf("unexpected getAnonymousToken response: %v", resp)
@@ -398,17 +421,17 @@ func getTokenChain(ctx context.Context, link string, creds VKCredentials, client
 		if !okToken2 {
 			return "", "", "", fmt.Errorf("token2 not found in response: %v", resp)
 		}
-		
+
 		token2, okLoop = token2Raw.(string)
 		if !okLoop {
 			return "", "", "", fmt.Errorf("token2 is not a string: %v", token2Raw)
 		}
-		
+
 		break
 	} // end of for
 
 	turnLog("[VK Auth] Token 2 (messages token) received")
-	
+
 	vkDelayRandom(100, 200)
 
 	// Token 3
