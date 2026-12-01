@@ -194,5 +194,8 @@ public final class TurnBackend {
     // Force synchronous save (call on tunnel stop / app exit).
     public static native void wgSaveDnsCacheNow();
 
+    // Задача 98: текущая стадия подключения + события (JSON) для экрана прогресса.
+    public static native String wgTurnProgressState();
+
     private static final String TAG = "WireGuard/TurnBackend";
 }

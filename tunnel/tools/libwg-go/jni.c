@@ -22,6 +22,7 @@ extern void wgNotifyNetworkChange();
 extern const char* getNetworkDnsServers(long long network_handle);
 extern void wgSetDnsCachePath(const char *path);
 extern void wgSaveDnsCacheNow();
+extern char *wgTurnProgressState(void);
 extern char *wgDiagnosticsRun(char *req_json);
 
 static JavaVM *java_vm;
@@ -604,4 +605,16 @@ JNIEXPORT void JNICALL Java_com_wireguard_android_backend_TurnBackend_wgSetDnsCa
 JNIEXPORT void JNICALL Java_com_wireguard_android_backend_TurnBackend_wgSaveDnsCacheNow(JNIEnv *env, jclass c)
 {
 	wgSaveDnsCacheNow();
+}
+
+// JNI bridge for wgTurnProgressState (задача 98) — текущая стадия подключения
+// и кольцевой буфер событий для экрана прогресса (JSON-строка из Go-слоя).
+JNIEXPORT jstring JNICALL Java_com_wireguard_android_backend_TurnBackend_wgTurnProgressState(JNIEnv *env, jclass c)
+{
+	char *state = wgTurnProgressState();
+	if (!state)
+		return (*env)->NewStringUTF(env, "{\"stage\":0,\"detail\":\"\",\"ts\":0,\"events\":[]}");
+	jstring result = (*env)->NewStringUTF(env, state);
+	free(state);
+	return result;
 }

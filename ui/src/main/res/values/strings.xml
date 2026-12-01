@@ -319,4 +319,12 @@
     <string name="diag_copied">Отчёт скопирован</string>
     <string name="diag_failed">Диагностика не выполнена</string>
     <string name="diag_details">Технические детали</string>
+
+    <!-- Задача 98: экран прогресса подключения -->
+    <string name="turn_progress_title">Подключение</string>
+    <string name="turn_progress_preparing">Подготовка…</string>
+    <string name="turn_progress_connecting">Соединение…</string>
+    <string name="turn_progress_done">Готово — туннель работает</string>
+    <string name="turn_progress_failed">Не удалось подключиться</string>
+    <string name="turn_progress_error_fmt">Ошибка: %1$s</string>
 </resources>

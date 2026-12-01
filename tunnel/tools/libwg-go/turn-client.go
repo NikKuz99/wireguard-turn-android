@@ -172,7 +172,14 @@ func (s *stream) run(link string, peer *net.UDPAddr, udp bool, okchan chan<- str
 				return fmt.Errorf("credentials function not initialized")
 			}
 			user, pass, addr, err := globalGetCreds(sCtx, link, s.id)
-			if err != nil { return fmt.Errorf("TURN creds failed: %w", err) }
+			if err != nil {
+				if isCaptchaRateLimitError(err) {
+					reportProgress(ProgressCaptcha, "капча: сеть мешает пройти проверку, повторяем")
+				} else {
+					reportProgress(ProgressError, fmt.Sprintf("не удалось получить доступ VK: %v", err))
+				}
+				return fmt.Errorf("TURN creds failed: %w", err)
+			}
 
 			// Override TURN address if provided
 			if turnIp != "" {
@@ -192,6 +199,7 @@ func (s *stream) run(link string, peer *net.UDPAddr, udp bool, okchan chan<- str
 			}
 
 			turnLog("[STREAM %d] Dialing TURN server %s...", s.id, addr)
+			reportProgress(ProgressTurn, "соединение с TURN-сервером")
 			// addr is already resolved during credential fetch via cascading DNS, so use DialContext without Resolver
 			dialer := &net.Dialer{
 				Timeout: 30 * time.Second,
@@ -461,6 +469,7 @@ func (s *stream) runDTLS(ctx context.Context, relayConn net.PacketConn, peer *ne
 
 	// Set explicit deadline for handshake
 	turnLog("[STREAM %d] Starting DTLS handshake...", s.id)
+	reportProgress(ProgressDtls, "защищённый канал (DTLS)")
 	dtlsConn.SetDeadline(time.Now().Add(10 * time.Second))
 
 	if err := dtlsConn.HandshakeContext(sCtx); err != nil {
@@ -471,6 +480,7 @@ func (s *stream) runDTLS(ctx context.Context, relayConn net.PacketConn, peer *ne
 	// Clear deadline after successful handshake
 	dtlsConn.SetDeadline(time.Time{})
 	turnLog("[STREAM %d] DTLS handshake SUCCESS", s.id)
+	reportProgress(ProgressDtls, "защищённый канал готов")
 
 	// Session ID + Stream ID Handshake (17 bytes total) — only for Proxy v2
 	if sendHandshake {
@@ -573,6 +583,7 @@ const startupTimeout = 60 * time.Second
 //export wgTurnProxyStart
 func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int, udp C.int, listenAddrC *C.char, turnIpC *C.char, turnPortC C.int, peerTypeC *C.char, streamsPerCredC C.int, watchdogTimeoutC C.int, networkHandleC C.longlong, wrapKeyC *C.char, endpointIpC *C.char) int32 {
 	startTs := time.Now()
+	reportProgress(ProgressDns, "определяем адрес сервера")
 	// Force initialization of resolver and HTTP client with current environment
 	wgNotifyNetworkChange()
 
@@ -670,6 +681,7 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 			} else {
 				peerAddr = net.JoinHostPort(resolvedIP, port)
 				turnLog("[DNS] Resolved peer %s -> %s", host, resolvedIP)
+				reportProgress(ProgressAuth, "вход в VK")
 				peer, err = net.ResolveUDPAddr("udp", peerAddr)
 				if err != nil {
 					turnLog("[DNS] Peer resolve failed: %s: %v", peerAddr, err)
@@ -788,6 +800,7 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	case <-ok:
 		started = true
 		turnLog("[PROXY] First stream is ready, tunnel can start (in %s)", time.Since(startTs).Round(time.Millisecond))
+	reportProgress(ProgressReady, "туннель поднимается")
 		return 0
 	case <-allFailed:
 		// Гонка: последний стрим мог стать готовым в тот же момент, что и

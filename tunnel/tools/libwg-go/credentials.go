@@ -37,7 +37,7 @@ const (
 	errorWindow        = 10 * time.Second
 )
 
-var streamsPerCred = 4 // Number of streams sharing one credentials cache
+var streamsPerCred = 4  // Number of streams sharing one credentials cache
 var wrapKeyBytes []byte // Shared wrap key (32 bytes), empty = wrap disabled
 
 // getCacheID returns the shared cache ID for a given stream ID
@@ -99,7 +99,7 @@ func handleAuthError(streamID int) bool {
 	now := time.Now().Unix()
 
 	// Reset counter if enough time has passed
-	if now - cache.lastErrorTime.Load() > int64(errorWindow.Seconds()) {
+	if now-cache.lastErrorTime.Load() > int64(errorWindow.Seconds()) {
 		cache.errorCount.Store(0)
 	}
 
@@ -167,10 +167,12 @@ func getCredsCached(ctx context.Context, link string, streamID int, storeFn fetc
 	if cache.creds.Link == link && time.Now().Before(cache.creds.ExpiresAt) {
 		expires := time.Until(cache.creds.ExpiresAt)
 		turnLog("[Auth] Using cached credentials (cache=%d, expires in %v)", cacheID, expires)
+		reportProgress(ProgressAuth, "вход в VK (из кэша)")
 		return cache.creds.Username, cache.creds.Password, cache.creds.ServerAddr, nil
 	}
 
 	turnLog("[Auth] Cache miss (cache=%d), starting credential fetch...", cacheID)
+	reportProgress(ProgressAuth, "вход в VK (новые учётные данные)")
 
 	// Check context before long fetch
 	select {
@@ -196,6 +198,7 @@ func getCredsCached(ctx context.Context, link string, streamID int, storeFn fetc
 	}
 
 	turnLog("[Auth] Success! Credentials cached until %v (cache=%d)", cache.creds.ExpiresAt, cacheID)
+	reportProgress(ProgressCaptcha, "проверка капчи")
 	return user, pass, addr, nil
 }
 
