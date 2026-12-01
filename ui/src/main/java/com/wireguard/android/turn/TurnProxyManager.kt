@@ -90,6 +90,7 @@ class TurnProxyManager(private val context: Context) {
 
         // 3. Real change confirmed
         Log.d(TAG, "Network change confirmed: $network. Restarting TURN.")
+        TurnProgressTracker.onNetworkChange()
         lastKnownNetwork = network
         performRestartSequence()
     }
@@ -263,6 +264,7 @@ class TurnProxyManager(private val context: Context) {
                     }
                 }
 
+                TurnProgressTracker.setActivePath(settings.mode)
                 val networkHandle = lastKnownNetwork?.getNetworkHandle() ?: 0L
                 val networkType = getNetworkTypeString(lastKnownNetwork)
                 Log.d(TAG, "Starting TURN proxy for $tunnelName with network: $lastKnownNetwork (type=$networkType, handle=$networkHandle)")

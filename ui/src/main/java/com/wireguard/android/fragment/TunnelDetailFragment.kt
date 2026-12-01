@@ -92,6 +92,8 @@ class TunnelDetailFragment : BaseFragment(), MenuProvider {
     override fun onSelectedTunnelChanged(oldTunnel: ObservableTunnel?, newTunnel: ObservableTunnel?) {
         val binding = binding ?: return
         binding.tunnel = newTunnel
+        // Задача 98b: полный виджет прогресса на детальном экране (авто-видимость)
+        binding.turnProgressCardDetail.bind(newTunnel?.name ?: "", autoVisibility = true)
         if (newTunnel == null) {
             binding.config = null
         } else {

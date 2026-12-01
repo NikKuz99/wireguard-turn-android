@@ -7,7 +7,6 @@ package com.wireguard.android.turn
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -20,12 +19,11 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * Задача 98, часть 2 — три варианта экрана прогресса подключения.
- * Общий вход: TurnProgressViews.render(state, events).
+ * Задача 98/98b: варианты expanded-отображения прогресса (Шаги / Радар /
+ * Терминал). Общий вход рендера — см. TurnProgressCardView.
  */
 
 object TurnProgressViews {
-    /** Состояние шага для рендера. */
     enum class StepStatus { PENDING, ACTIVE, DONE, ERROR }
 
     const val VARIANT_STEPS = 0
@@ -33,48 +31,51 @@ object TurnProgressViews {
     const val VARIANT_TERMINAL = 2
     val VARIANT_NAMES = listOf("Шаги", "Радар", "Терминал")
 
-    /** Превращает события в состояния 6 шагов. */
-    fun stepStates(events: List<TurnProgressEvent>, current: TurnProgressEvent?, failed: Boolean): List<Pair<String, StepStatus>> {
-        val maxStage = events.lastOrNull { it.stage in 1..6 }?.stage ?: 0
-        val stages = TurnProgressEvent.stageNames
-        return (1..6).map { s ->
+    /** Состояния шагов по текущей стадии: прошлые DONE, текущая ACTIVE/ERROR, будущие PENDING. */
+    fun stepStates(stage: TurnStage?, failed: Boolean): List<Pair<String, StepStatus>> =
+        TurnStage.values().map { s ->
             val status = when {
-                failed && s == (maxStage.coerceAtLeast(1)) -> StepStatus.ERROR
-                s < maxStage || (s == maxStage && current == null && maxStage == 6) -> StepStatus.DONE
-                s == maxStage && current != null -> if (failed) StepStatus.ERROR else StepStatus.ACTIVE
+                stage == null -> StepStatus.DONE
+                s.ordinal < stage.ordinal -> StepStatus.DONE
+                s.ordinal == stage.ordinal -> if (failed) StepStatus.ERROR else StepStatus.ACTIVE
                 else -> StepStatus.PENDING
             }
-            stages[s]!! to status
+            s.label to status
         }
-    }
 }
 
 /* ===================== Вариант 1: Шаги (вертикальный степпер) ===================== */
+
+private val BLUE = 0xFF1565C0.toInt()
+private val GREEN = 0xFF2E7D32.toInt()
+private val RED = 0xFFC62828.toInt()
+private val GRAY = 0xFF9E9E9E.toInt()
 
 class TurnStepsView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null,
 ) : LinearLayout(context, attrs) {
 
+    private fun Int.dp(): Int = (this * resources.displayMetrics.density).toInt()
+
     private val rows = ArrayList<Pair<TextView, View>>()
     private var pulse: ValueAnimator? = null
+    private var activeDot: View? = null
 
     init {
         orientation = VERTICAL
-        val pad = (16 * resources.displayMetrics.density).toInt()
-        setPadding(pad, pad, pad, pad)
-        TurnProgressEvent.stageNames.forEach { (_, name) ->
+        setPadding(16.dp(), 8.dp(), 16.dp(), 8.dp())
+        TurnStage.values().forEach { stage ->
             val row = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             val dot = View(context)
-            val dotSize = (14 * resources.displayMetrics.density).toInt()
-            val lp = LayoutParams(dotSize, dotSize).apply {
-                marginEnd = (12 * resources.displayMetrics.density).toInt()
-                topMargin = (12 * resources.displayMetrics.density).toInt()
+            val lp = LayoutParams(14.dp(), 14.dp()).apply {
+                marginEnd = 12.dp()
+                topMargin = 12.dp()
             }
             dot.layoutParams = lp
             val label = TextView(context).apply {
-                text = name
+                text = stage.label
                 textSize = 16f
-                setPadding(0, (10 * resources.displayMetrics.density).toInt(), 0, (10 * resources.displayMetrics.density).toInt())
+                setPadding(0, 10.dp(), 0, 10.dp())
             }
             row.addView(dot)
             row.addView(label)
@@ -84,41 +85,50 @@ class TurnStepsView @JvmOverloads constructor(
     }
 
     fun render(states: List<Pair<String, TurnProgressViews.StepStatus>>, detail: String?, connected: Boolean) {
+        var activeIndex = -1
         rows.forEachIndexed { i, (label, dot) ->
             val st = states.getOrNull(i)?.second ?: TurnProgressViews.StepStatus.PENDING
-            val accent = 0xFF1565C0.toInt()
-            val green = 0xFF2E7D32.toInt()
-            val red = 0xFFC62828.toInt()
-            val gray = 0xFF9E9E9E.toInt()
             when (st) {
                 TurnProgressViews.StepStatus.PENDING -> {
-                    label.setTextColor(gray); label.setTypeface(null, Typeface.NORMAL)
-                    dot.setBackgroundColor(gray)
+                    label.setTextColor(GRAY); label.setTypeface(null, Typeface.NORMAL); dot.setBackgroundColor(GRAY)
                 }
                 TurnProgressViews.StepStatus.ACTIVE -> {
-                    label.setTextColor(accent); label.setTypeface(null, Typeface.BOLD)
-                    dot.setBackgroundColor(accent)
+                    label.setTextColor(BLUE); label.setTypeface(null, Typeface.BOLD); dot.setBackgroundColor(BLUE)
+                    activeIndex = i
                 }
                 TurnProgressViews.StepStatus.DONE -> {
-                    label.setTextColor(green); label.setTypeface(null, Typeface.NORMAL)
-                    dot.setBackgroundColor(green)
+                    label.setTextColor(GREEN); label.setTypeface(null, Typeface.NORMAL); dot.setBackgroundColor(GREEN)
                 }
                 TurnProgressViews.StepStatus.ERROR -> {
-                    label.setTextColor(red); label.setTypeface(null, Typeface.BOLD)
-                    dot.setBackgroundColor(red)
+                    label.setTextColor(RED); label.setTypeface(null, Typeface.BOLD); dot.setBackgroundColor(RED)
+                    activeIndex = i
                 }
             }
+            if (st != TurnProgressViews.StepStatus.ACTIVE) dot.alpha = 1f
         }
-        // Подсказка-деталь под активным шагом
+        activeDot = if (activeIndex >= 0) rows[activeIndex].second else null
         tag = detail
-        animate().setDuration(0).start()
+        if (connected || activeIndex < 0) stopPulse() else startPulse()
     }
 
+    /** Пульсация активной точки: видно, что стадия живая и работа идёт. */
     fun startPulse() {
-        pulse?.cancel()
+        if (pulse?.isRunning == true) return
+        pulse = ValueAnimator.ofFloat(1f, 0.25f).apply {
+            duration = 550
+            repeatMode = ValueAnimator.REVERSE
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = LinearInterpolator()
+            addUpdateListener { anim -> activeDot?.alpha = anim.animatedValue as Float }
+            start()
+        }
     }
+
     fun stopPulse() {
         pulse?.cancel()
+        pulse = null
+        activeDot?.alpha = 1f
+        activeDot = null
     }
 }
 
@@ -133,10 +143,10 @@ class TurnRadarView @JvmOverloads constructor(
         val detail: String,
         val failed: Boolean,
         val connected: Boolean,
-        val progress: Float, // 0..1 по стадии (stage-1)/5
+        val progress: Float,
     )
 
-    private var ui = RadarUi("", "", false, false, 0f)
+    private var ui = RadarUi("", "", failed = false, connected = false, progress = 0f)
     private val startedAt = System.currentTimeMillis()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -152,8 +162,7 @@ class TurnRadarView @JvmOverloads constructor(
 
     fun render(ui: RadarUi) {
         this.ui = ui
-        if (!ui.connected && !ui.failed) postInvalidateOnAnimation()
-        else invalidate()
+        if (!ui.connected) postInvalidateOnAnimation() else invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -161,16 +170,12 @@ class TurnRadarView @JvmOverloads constructor(
         val cx = width / 2f
         val cy = height / 2f
         val maxR = minOf(cx, cy) * 0.9f
-        val accent = 0xFF1565C0.toInt()
-        val red = 0xFFC62828.toInt()
-        val green = 0xFF2E7D32.toInt()
         val color = when {
-            ui.failed -> red
-            ui.connected -> green
-            else -> accent
+            ui.failed -> RED
+            ui.connected -> GREEN
+            else -> BLUE
         }
 
-        // Базовые кольца
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 2f * resources.displayMetrics.density
         paint.alpha = 60
@@ -179,8 +184,7 @@ class TurnRadarView @JvmOverloads constructor(
             canvas.drawCircle(cx, cy, maxR * i / 3f, paint)
         }
 
-        if (!ui.connected && !ui.failed) {
-            // Расширяющиеся импульсы (3 фазы)
+        if (!ui.connected) {
             val t = (System.currentTimeMillis() - startedAt) % 1800 / 1800f
             paint.alpha = (120 * (1 - t)).toInt().coerceIn(0, 120)
             for (k in 0 until 3) {
@@ -190,14 +194,12 @@ class TurnRadarView @JvmOverloads constructor(
             }
         }
 
-        // Дуга прогресса по периметру
         paint.alpha = 255
         paint.strokeWidth = 5f * resources.displayMetrics.density
         arcRect.set(cx - maxR, cy - maxR, cx + maxR, cy + maxR)
         paint.strokeCap = Paint.Cap.ROUND
         canvas.drawArc(arcRect, -90f, 360f * ui.progress.coerceIn(0f, 1f), false, paint)
 
-        // Центр: точка + название стадии
         paint.style = Paint.Style.FILL
         canvas.drawCircle(cx, cy, 8f * resources.displayMetrics.density, paint)
         textPaint.color = color
@@ -206,7 +208,7 @@ class TurnRadarView @JvmOverloads constructor(
         if (ui.detail.isNotEmpty())
             canvas.drawText(ui.detail, cx, cy + 64f * resources.displayMetrics.density, detailPaint)
 
-        if (!ui.connected && !ui.failed) postInvalidateOnAnimation()
+        if (!ui.connected) postInvalidateOnAnimation()
     }
 }
 
@@ -217,7 +219,6 @@ class TurnTerminalView @JvmOverloads constructor(
 ) : View(context, attrs) {
 
     private var events: List<TurnProgressEvent> = emptyList()
-    private var tail: String = ""
     private var failed = false
     private var connected = false
 
@@ -240,31 +241,30 @@ class TurnTerminalView @JvmOverloads constructor(
         val pad = 12f * resources.displayMetrics.density
         val lineH = linePaint.textSize * 1.55f
         val maxLines = ((height - 2 * pad) / lineH).toInt().coerceAtLeast(1)
-        val shown = events.takeLast(maxLines - if (tail.isEmpty()) 0 else 1)
+        val shown = events.takeLast(maxLines)
         var y = pad + linePaint.textSize
         shown.forEach { e ->
             val hh = (e.ts / 1000L % 86400).let { String.format("%02d:%02d:%02d", it / 3600, it % 3600 / 60, it % 60) }
             linePaint.color = when {
-                e.stage == 7 -> 0xFFEF5350.toInt()
-                e.stage == 6 -> 0xFF66BB6A.toInt()
+                e.stage == 7 -> RED
+                e.stage == 6 -> GREEN
                 else -> 0xFFB0BEC5.toInt()
             }
-            canvas.drawText("$hh  ${e.stageName} — ${e.detail}", pad, y, linePaint)
+            canvas.drawText("$hh  ${goStageName(e.stage)} — ${e.detail}", pad, y, linePaint)
             y += lineH
         }
-        // Курсор с миганием
         if (!connected) {
             val blink = (System.currentTimeMillis() / 500) % 2 == 0L
-            linePaint.color = if (failed) 0xFFEF5350.toInt() else 0xFF4FC3F7.toInt()
-            if (tail.isNotEmpty()) {
-                canvas.drawText(tail, pad, y, linePaint)
-                y += lineH
-            }
+            linePaint.color = if (failed) RED else 0xFF4FC3F7.toInt()
             if (blink) {
-                val cx = pad + linePaint.measureText(tail)
+                val cx = pad
                 canvas.drawRect(cx, y - linePaint.textSize, cx + 7f * resources.displayMetrics.density, y - linePaint.textSize * 0.15f, linePaint)
             }
             postInvalidateOnAnimation()
         }
+    }
+
+    private fun goStageName(stage: Int): String = when (stage) {
+        1 -> "DNS"; 2 -> "VK"; 3 -> "CAPTCHA"; 4 -> "TURN"; 5 -> "DTLS"; 6 -> "WG"; 7 -> "ERR"; else -> "…"
     }
 }

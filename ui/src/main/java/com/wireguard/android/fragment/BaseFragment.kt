@@ -90,13 +90,12 @@ abstract class BaseFragment : Fragment(), OnSelectedTunnelChangedListener {
     private fun setTunnelStateWithPermissionsResult(tunnel: ObservableTunnel, checked: Boolean) {
         val activity = activity ?: return
         activity.lifecycleScope.launch {
-            // Задача 98: экран прогресса при включении туннеля (стадии + ошибки человеческим языком)
-            val progressSheet = if (checked) {
-                com.wireguard.android.turn.TurnProgressSheet.showFor(activity)
-            } else null
+            // Задача 98b: единый трекер прогресса (компакт-бар в списке + карточки);
+            // автопоп-ап подробного экрана убран по ревью оператора.
+            if (checked) com.wireguard.android.turn.TurnProgressTracker.beginTracking(tunnel.name)
             try {
                 tunnel.setStateAsync(Tunnel.State.of(checked))
-                progressSheet?.onTunnelResult(null)
+                if (checked) com.wireguard.android.turn.TurnProgressTracker.onConnected(tunnel.name)
             } catch (e: Throwable) {
                 val error = ErrorMessages[e]
                 val messageResId = if (checked) R.string.error_up else R.string.error_down
@@ -109,7 +108,7 @@ abstract class BaseFragment : Fragment(), OnSelectedTunnelChangedListener {
                 else
                     Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
                 Log.e(TAG, message, e)
-                progressSheet?.onTunnelResult(e)
+                if (checked) com.wireguard.android.turn.TurnProgressTracker.onFailed(tunnel.name, error)
             }
         }
     }

@@ -52,6 +52,23 @@
             android:textAppearance="?attr/textAppearanceBodyLarge"
             tools:text="@sample/interface_names.json/names/names/name" />
 
+        <com.wireguard.android.turn.TurnStatusBarView
+            android:id="@+id/turn_status_bar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_below="@+id/tunnel_name"
+            android:layout_marginTop="4dp"
+            android:layout_toStartOf="@+id/tunnel_switch"
+            android:visibility="gone" />
+
+        <com.wireguard.android.turn.TurnProgressCardView
+            android:id="@+id/turn_progress_card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_below="@+id/turn_status_bar"
+            android:layout_marginTop="4dp"
+            android:visibility="gone" />
+
         <com.wireguard.android.widget.ToggleSwitch
             android:id="@+id/tunnel_switch"
             android:layout_width="wrap_content"
