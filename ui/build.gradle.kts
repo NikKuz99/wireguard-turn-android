@@ -40,11 +40,29 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
         isCoreLibraryDesugaringEnabled = true
     }
+    signingConfigs {
+        // Задача 98: стабильная подпись релизных сборок (release-keystore;
+        // при его отсутствии — откат на debug-подпись, чтобы сборка не падала).
+        create("wgTurnRelease") {
+            val ks = File("/root/keystores/wg-turn-release.jks")
+            if (ks.exists()) {
+                storeFile = ks
+                storePassword = "WgTurnRel2026"
+                keyAlias = "wg-turn"
+                keyPassword = "WgTurnRel2026"
+            } else {
+                storeFile = File(System.getProperty("user.home"), ".android/debug.keystore")
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (File("/root/keystores/wg-turn-release.jks").exists()) "wgTurnRelease" else "debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-android-optimize.txt")
             packaging {
                 resources {
