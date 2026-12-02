@@ -24,6 +24,7 @@ import com.wireguard.android.backend.Tunnel
 import com.wireguard.android.configStore.ConfigStore
 import com.wireguard.android.databinding.ObservableSortedKeyedArrayList
 import com.wireguard.android.turn.TurnConfigProcessor
+import com.wireguard.android.turn.TurnProgressTracker
 import com.wireguard.android.turn.TurnProxyManager
 import com.wireguard.android.turn.TurnSettings
 import com.wireguard.android.turn.TurnSettingsStore
@@ -306,7 +307,8 @@ class TunnelManager(
         // This makes the toggle switch reflect the "starting" state immediately, instead of
         // showing OFF for 15-30 seconds while restoreState() is in progress.
         // If startup fails, we roll back to originalState below.
-        if (state == Tunnel.State.UP || (state == Tunnel.State.TOGGLE && tunnel.state == Tunnel.State.DOWN)) {
+        val starting = state == Tunnel.State.UP || (state == Tunnel.State.TOGGLE && tunnel.state == Tunnel.State.DOWN)
+        if (starting) {
             tunnel.onStateChanged(Tunnel.State.UP)
         }
         try {
@@ -323,6 +325,9 @@ class TunnelManager(
             
             // Stop TURN when tunnel goes DOWN
             val shouldStopTurn = state == Tunnel.State.DOWN || (state == Tunnel.State.TOGGLE && originalState == Tunnel.State.UP)
+
+            // Задача 98c: пользователь сам выключил туннель — прогресс уходит без «ошибки».
+            if (shouldStopTurn) TurnProgressTracker.onUserStop(tunnel.name)
 
             suspend fun cleanupFailedTurnStartup(goBackend: GoBackend) {
                 withContext(Dispatchers.IO) {
@@ -383,9 +388,15 @@ class TunnelManager(
             if (originalState != Tunnel.State.UP) {
                 tunnel.onStateChanged(originalState)
             }
+            // Задача 98c: единая точка ошибки для всех путей подключения (тумблер,
+            // восстановление после рестарта, Always-on) — иначе после рестарта сбой
+            // оставал прогресс висеть в «Подключении».
+            if (starting) TurnProgressTracker.onFailed(tunnel.name, ErrorMessages[e])
         }
         if (throwable == null) {
             tunnel.onStateChanged(newState)
+            // Оптимистический UP выше — ещё не подключение; настоящее — здесь.
+            if (newState == Tunnel.State.UP) TurnProgressTracker.onConnected(tunnel.name)
         }
         saveState()
         if (throwable != null)

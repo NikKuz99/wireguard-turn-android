@@ -11,6 +11,7 @@ import com.wireguard.android.BR
 import com.wireguard.android.backend.Statistics
 import com.wireguard.android.backend.Tunnel
 import com.wireguard.android.databinding.Keyed
+import com.wireguard.android.turn.TurnProgressTracker
 import com.wireguard.android.turn.TurnSettings
 import com.wireguard.android.util.applicationScope
 import com.wireguard.config.Config
@@ -59,6 +60,11 @@ class ObservableTunnel internal constructor(
         if (state != Tunnel.State.UP) onStatisticsChanged(null)
         this.state = state
         notifyPropertyChanged(BR.state)
+        // Задача 98c: туннель ушёл в DOWN, пока шло подключение (отзыв VPN-сервиса,
+        // сбой бэкенда) — прогресс не должен оставаться в «Подключении». Оптимистический
+        // DOWN при откате тоже приходит сюда, но TunnelManager затем перезаписывает
+        // причину настоящей ошибкой.
+        if (state == Tunnel.State.DOWN) TurnProgressTracker.onTunnelDown(name)
         return state
     }
 

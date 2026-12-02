@@ -46,6 +46,9 @@ class TurnProxyManager(private val context: Context) {
     private val startErrDtlsCert = -13
     private val startErrCancelled = -14
     private val startErrStreamFail = -15
+    // Задача 98c: логин VK (auth + капча) не завершился за 5 минут. Не ретраится:
+    // повтор снова начал бы логин с нуля и серия из 4 попыток растянулась бы на 20 мин.
+    private val startErrLoginTimeout = -16
     
     // State
     private var activeTunnelName: String? = null
@@ -90,7 +93,9 @@ class TurnProxyManager(private val context: Context) {
 
         // 3. Real change confirmed
         Log.d(TAG, "Network change confirmed: $network. Restarting TURN.")
-        TurnProgressTracker.onNetworkChange()
+        // Задача 98c: индикатор «Смена сети» привязан к активному туннелю — даже если
+        // отслеживание уже сброшено (после успешного подключения), оно начинается заново.
+        TurnProgressTracker.onNetworkChange(activeTunnelName)
         lastKnownNetwork = network
         performRestartSequence()
     }
@@ -118,6 +123,9 @@ class TurnProxyManager(private val context: Context) {
             when (val result = startForTunnelInternal(name, settings)) {
                 TurnStartResult.Success -> {
                     Log.d(TAG, "TURN restarted successfully on attempt $attempts")
+                    // Переподключение при смене сети не проходит через TunnelManager:
+                    // туннель WG остаётся поднятым, успех прокси и есть завершение.
+                    TurnProgressTracker.onConnected(name)
                     return // Exit loop on success
                 }
                 is TurnStartResult.Failure -> {
@@ -151,6 +159,12 @@ class TurnProxyManager(private val context: Context) {
      */
     suspend fun onTunnelEstablished(tunnelName: String, turnSettings: TurnSettings?): TurnStartResult {
         Log.d(TAG, "onTunnelEstablished called for tunnel: $tunnelName")
+
+        // Задача 98c: прогресс должен появляться при ЛЮБОМ способе подключения —
+        // тумблер, восстановление после рестарта приложения, Always-on. Раньше
+        // beginTracking вызывался только из тумблера, и после рестарта интерфейс
+        // прогресса не появлялся.
+        TurnProgressTracker.ensureTracking(tunnelName)
 
         // Reset state for new session
         activeTunnelName = tunnelName
@@ -264,6 +278,7 @@ class TurnProxyManager(private val context: Context) {
                     }
                 }
 
+                TurnProgressTracker.ensureTracking(tunnelName)
                 TurnProgressTracker.setActivePath(settings.mode)
                 val networkHandle = lastKnownNetwork?.getNetworkHandle() ?: 0L
                 val networkType = getNetworkTypeString(lastKnownNetwork)
@@ -305,6 +320,7 @@ class TurnProxyManager(private val context: Context) {
                         startErrDtlsCert -> "Failed to start TURN proxy: DTLS certificate generation failed. (error $ret)"
                         startErrCancelled -> "Failed to start TURN proxy: startup was cancelled by restart or tunnel stop. (error $ret)"
                         startErrStreamFail -> "Failed to start TURN proxy: no TURN stream became ready in time (network or credentials). (error $ret)"
+                        startErrLoginTimeout -> "Failed to start TURN proxy: VK login (auth/captcha) did not finish in 5 minutes — network too slow or VK unavailable. (error $ret)"
                         else -> "Failed to start TURN proxy (error $ret)"
                     }
                     Log.e(TAG, msg)

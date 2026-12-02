@@ -566,20 +566,26 @@ var globalGetCreds getCredsFunc
 // Start error codes for wgTurnProxyStart (keep in sync with TurnProxyManager.kt).
 // 0 = success; -1 = legacy unknown; -1x = classified failure paths.
 const (
-	startErrResolvePeer = -11 // net.ResolveUDPAddr(peer) failed (all branches)
-	startErrBindLocal   = -12 // net.ListenPacket local bind failed
-	startErrDtlsCert    = -13 // DTLS self-signed certificate generation failed
-	startErrCancelled   = -14 // startup cancelled before first stream was ready
-	startErrStreamFail  = -15 // all streams failed their first attempt, or startup timeout
+	startErrResolvePeer   = -11 // net.ResolveUDPAddr(peer) failed (all branches)
+	startErrBindLocal     = -12 // net.ListenPacket local bind failed
+	startErrDtlsCert      = -13 // DTLS self-signed certificate generation failed
+	startErrCancelled     = -14 // startup cancelled before first stream was ready
+	startErrStreamFail    = -15 // all streams failed their first attempt, or transport startup timeout
+	startErrLoginTimeout  = -16 // VK login (auth/captcha) did not finish within loginTimeout
 )
 
-// startupTimeout — жёсткий лимит на ожидание первого готового стрима. Без него
-// wgTurnProxyStart зависал навсегда (стримы ретраятся бесконечно), удерживая
-// operationMutex в Kotlin: тумблер оставался в «Соединение...», повторный
-// тумблер вставал в очередь за мьютексом. 60 с с запасом покрывают медленный
-// старт (капча + VK auth + DTLS); быстрый отказ при мёртвой сети даёт
-// allFailed (см. ниже), а не этот таймаут.
-const startupTimeout = 60 * time.Second
+// Дедлайн старта двухфазный. loginTimeout — лимит логина VK (auth + капча):
+// до 5 минут, потому что на слабых сетях процесс затягивается, а прежние
+// 60 с обрывали попытку, не дав ей завершиться (отзыв оператора, задача 98c).
+// startupTimeout — лимит транспортного этапа (TURN + DTLS) с момента первого
+// успешного логина. Без дедлайна wgTurnProxyStart зависал навсегда (стримы
+// ретраятся бесконечно), удерживая operationMutex в Kotlin: тумблер оставался
+// в «Соединение...», повторный тумблер вставал в очередь за мьютексом.
+// Быстрый отказ при мёртвой сети даёт allFailed (см. ниже), а не таймаут.
+const (
+	loginTimeout   = 5 * time.Minute
+	startupTimeout = 60 * time.Second
+)
 //export wgTurnProxyStart
 func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int, udp C.int, listenAddrC *C.char, turnIpC *C.char, turnPortC C.int, peerTypeC *C.char, streamsPerCredC C.int, watchdogTimeoutC C.int, networkHandleC C.longlong, wrapKeyC *C.char, endpointIpC *C.char) int32 {
 	startTs := time.Now()
@@ -648,11 +654,23 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 		}
 	}()
 
+	// Сигнал первого успешного логина: переключает дедлайн с loginTimeout
+	// на startupTimeout (транспортный этап TURN/DTLS).
+	credsReady := make(chan struct{})
+	var credsOnce sync.Once
+	noteCredsReady := func(err error) {
+		if err == nil {
+			credsOnce.Do(func() { close(credsReady) })
+		}
+	}
+
 	// Setup credentials function based on mode
 	if mode == "wb" {
 		turnLog("[PROXY] Using WB credential mode")
 		globalGetCreds = func(ctx context.Context, link string, streamID int) (string, string, string, error) {
-			return getCredsCached(ctx, link, streamID, wbFetch)
+			u, p, a, err := getCredsCached(ctx, link, streamID, wbFetch)
+			noteCredsReady(err)
+			return u, p, a, err
 		}
 	} else {
 		turnLog("[PROXY] Using VK Link credential mode")
@@ -660,7 +678,9 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 		link := parts[len(parts)-1]
 		if idx := strings.IndexAny(link, "/?#"); idx != -1 { link = link[:idx] }
 		globalGetCreds = func(ctx context.Context, lk string, streamID int) (string, string, string, error) {
-			return getCredsCached(ctx, lk, streamID, fetchVkCreds)
+			u, p, a, err := getCredsCached(ctx, lk, streamID, fetchVkCreds)
+			noteCredsReady(err)
+			return u, p, a, err
 		}
 	}
 
@@ -796,32 +816,55 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 		}
 	}()
 
-	select {
-	case <-ok:
-		started = true
-		turnLog("[PROXY] First stream is ready, tunnel can start (in %s)", time.Since(startTs).Round(time.Millisecond))
-	reportProgress(ProgressReady, "туннель поднимается")
-		return 0
-	case <-allFailed:
-		// Гонка: последний стрим мог стать готовым в тот же момент, что и
-		// закрытие allFailed — сначала перепроверяем ok.
+	// Дедлайн: loginTimer (5 мин) ждёт логина VK; после credsReady он
+	// останавливается и включается transportTimer (60 с) на TURN/DTLS.
+	loginTimer := time.NewTimer(loginTimeout)
+	defer loginTimer.Stop()
+	transportTimer := time.NewTimer(time.Hour)
+	if !transportTimer.Stop() {
+		<-transportTimer.C
+	}
+	defer transportTimer.Stop()
+	for {
 		select {
 		case <-ok:
 			started = true
-			turnLog("[PROXY] First stream is ready (race with allFailed), tunnel can start (in %s)", time.Since(startTs).Round(time.Millisecond))
+			turnLog("[PROXY] First stream is ready, tunnel can start (in %s)", time.Since(startTs).Round(time.Millisecond))
+			reportProgress(ProgressReady, "туннель поднимается")
 			return 0
-		default:
+		case <-allFailed:
+			// Гонка: последний стрим мог стать готовым в тот же момент, что и
+			// закрытие allFailed — сначала перепроверяем ok.
+			select {
+			case <-ok:
+				started = true
+				turnLog("[PROXY] First stream is ready (race with allFailed), tunnel can start (in %s)", time.Since(startTs).Round(time.Millisecond))
+				return 0
+			default:
+			}
+			cancel()
+			turnLog("[PROXY] All %d streams failed their first attempt — aborting startup (in %s)", len(streams), time.Since(startTs).Round(time.Millisecond))
+			return startErrStreamFail
+		case <-credsReady:
+			// Логин получен: канал больше не нужен (nil — прием блокируется навсегда).
+			credsReady = nil
+			if !loginTimer.Stop() {
+				<-loginTimer.C
+			}
+			transportTimer.Reset(startupTimeout)
+			turnLog("[PROXY] VK login done in %s — transport phase deadline %v", time.Since(startTs).Round(time.Millisecond), startupTimeout)
+		case <-loginTimer.C:
+			cancel()
+			turnLog("[PROXY] Login timeout (%v): VK login (auth/captcha) not finished", loginTimeout)
+			return startErrLoginTimeout
+		case <-transportTimer.C:
+			cancel()
+			turnLog("[PROXY] Startup timeout (%v after login): no stream became ready", startupTimeout)
+			return startErrStreamFail
+		case <-ctx.Done():
+			turnLog("[PROXY] PROXY startup cancelled")
+			return startErrCancelled
 		}
-		cancel()
-		turnLog("[PROXY] All %d streams failed their first attempt — aborting startup (in %s)", len(streams), time.Since(startTs).Round(time.Millisecond))
-		return startErrStreamFail
-	case <-time.After(startupTimeout):
-		cancel()
-		turnLog("[PROXY] Startup timeout (%v): no stream became ready", startupTimeout)
-		return startErrStreamFail
-	case <-ctx.Done():
-		turnLog("[PROXY] PROXY startup cancelled")
-		return startErrCancelled
 	}
 }
 

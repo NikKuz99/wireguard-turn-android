@@ -182,10 +182,9 @@ class TunnelListFragment : BaseFragment() {
         binding!!.rowConfigurationHandler = object : RowConfigurationHandler<TunnelListItemBinding, ObservableTunnel> {
             override fun onConfigureRow(binding: TunnelListItemBinding, item: ObservableTunnel, position: Int) {
                 binding.fragment = this@TunnelListFragment
-                // Задача 98b: статус-бар прогресса под активным туннелем (тап — развернуть шаги)
-                binding.turnStatusBar.bind(item.name)
-                binding.turnStatusBar.attachExpandedTarget(binding.turnProgressCard)
-                binding.turnProgressCard.bind(item.name)
+                // Задача 98c: единая карточка прогресса под строкой туннеля
+                // (тап по карточке — развернуть шаги; видимость она определяет сама)
+                binding.turnProgress.bind(item.name)
                 binding.root.setOnClickListener {
                     if (actionMode == null) {
                         selectedTunnel = item
