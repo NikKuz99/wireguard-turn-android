@@ -157,6 +157,7 @@ var (
 
 func (s *stream) run(link string, peer *net.UDPAddr, udp bool, okchan chan<- struct{}, turnIp string, turnPort int, peerType string) {
 	firstFailReported := false
+	credsFails := 0 // повторные creds-ошибки: нарастающий бэкофф (задача 98d)
 	for {
 		select {
 		case <-s.ctx.Done(): return
@@ -173,13 +174,23 @@ func (s *stream) run(link string, peer *net.UDPAddr, udp bool, okchan chan<- str
 			}
 			user, pass, addr, err := globalGetCreds(sCtx, link, s.id)
 			if err != nil {
-				if isCaptchaRateLimitError(err) {
+				if s.ctx.Err() != nil || sCtx.Err() != nil || isCancelledStartupError(err) {
+					// Ручной стоп (тумблер OFF): отмена фетча — не «не удалось
+					// получить доступ VK», в статус это не попадает (задача 98d).
+					turnLog("[STREAM %d] Creds fetch cancelled (tunnel stopping)", s.id)
+					return context.Canceled
+				}
+				if isVkAuthDisabledError(err) {
+					// 9005 — терминальная ошибка: репорт с человеческим текстом
+					// уже ушёл из noteFatalAuth, общую формулировку не пишем.
+				} else if isCaptchaRateLimitError(err) {
 					reportProgress(ProgressCaptcha, "капча: сеть мешает пройти проверку, повторяем")
 				} else {
 					reportProgress(ProgressError, fmt.Sprintf("не удалось получить доступ VK: %v", err))
 				}
 				return fmt.Errorf("TURN creds failed: %w", err)
 			}
+			credsFails = 0
 
 			// Override TURN address if provided
 			if turnIp != "" {
@@ -255,6 +266,17 @@ func (s *stream) run(link string, peer *net.UDPAddr, udp bool, okchan chan<- str
 		}()
 
 		if err != nil && s.ctx.Err() == nil {
+			// Задача 98d: терминальные ошибки не ретраятся — VK 9005 закрыл
+			// анонимный вход (нужна свежая ссылка, повторы лишь плодят запросы),
+			// отмена запуска тоже не повод для нового фетча.
+			if isVkAuthDisabledError(err) {
+				turnLog("[STREAM %d] Terminal VK auth error 9005 — stopping stream retries", s.id)
+				return
+			}
+			if isCancelledStartupError(err) {
+				turnLog("[STREAM %d] Startup cancelled — stopping stream retries", s.id)
+				return
+			}
 			// Первая неудача стрима — сигнал для allFailed-детекта старта.
 			if !firstFailReported {
 				firstFailReported = true
@@ -275,6 +297,12 @@ func (s *stream) run(link string, peer *net.UDPAddr, udp bool, okchan chan<- str
 			} else if isCaptchaRateLimitError(err) {
 				delay = 20 * time.Second
 				turnLog("[STREAM %d] Captcha rate-limited, backing off %v...", s.id, delay)
+			} else if isCredsError(err) {
+				// Задача 98d: нарастающий бэкофф повторных creds-ошибок вместо
+				// фиксированной 1 с (1→5→15→30→60 с), чтобы не долбить VK.
+				credsFails++
+				delay = credsBackoffDelay(credsFails)
+				turnLog("[STREAM %d] Creds failure #%d, backing off %v...", s.id, credsFails, delay)
 			}
 			turnLog("[STREAM %d] Error: %v. Reconnecting in %v...", s.id, err, delay)
 			select {
@@ -297,6 +325,52 @@ func isCaptchaRateLimitError(err error) bool {
 	return strings.Contains(s, "CAPTCHA_WAIT_REQUIRED") ||
 		strings.Contains(s, "check status: BOT") ||
 		strings.Contains(s, "check status: ERROR_LIMIT")
+}
+
+// isVkAuthDisabledError: VK API 9005 «Call requires auth: anonymous calls are
+// disabled» — VK закрыл анонимный вход именно в этот звонок (анти-абьюз, закрытие
+// звонка или смена политики). Повторные анонимные входы бесполезны и лишь плодят
+// запросы к VK (задача 98d, лог 9: 84 попытки за 10 минут), поэтому сессия
+// завершается терминально (noteFatalAuth -> startErrVkAuthDisabled).
+func isVkAuthDisabledError(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := err.Error()
+	return strings.Contains(s, "anonymous calls are disabled") ||
+		strings.Contains(s, "error_code:9005")
+}
+
+// isCancelledStartupError — отмена запуска (ручной стоп тумблером). Это не ошибка
+// подключения: раньше отмена фетча репортилась как ProgressError «не удалось
+// получить доступ VK: context canceled» и карточка мигала красным после
+// выключения тумблера (отзыв оператора, задача 98d).
+func isCancelledStartupError(err error) bool {
+	return err != nil && (errors.Is(err, context.Canceled) ||
+		strings.Contains(err.Error(), "context canceled"))
+}
+
+// isCredsError — ошибка получения кредов VK/WB (обёртка TURN creds failed).
+func isCredsError(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "TURN creds failed")
+}
+
+// credsBackoffDelay — бэкофф повторных ошибок получения кредов (задача 98d):
+// вместо фиксированной 1 с растём 1→5→15→30→60 с, чтобы не долбить VK
+// анонимными входами десятки раз в минуту. Сбрасывается первым успехом стрима.
+func credsBackoffDelay(fails int) time.Duration {
+	switch {
+	case fails <= 1:
+		return 1 * time.Second
+	case fails == 2:
+		return 5 * time.Second
+	case fails == 3:
+		return 15 * time.Second
+	case fails == 4:
+		return 30 * time.Second
+	default:
+		return 60 * time.Second
+	}
 }
 
 // runNoDTLS handles packet relay without DTLS obfuscation
@@ -566,12 +640,13 @@ var globalGetCreds getCredsFunc
 // Start error codes for wgTurnProxyStart (keep in sync with TurnProxyManager.kt).
 // 0 = success; -1 = legacy unknown; -1x = classified failure paths.
 const (
-	startErrResolvePeer   = -11 // net.ResolveUDPAddr(peer) failed (all branches)
-	startErrBindLocal     = -12 // net.ListenPacket local bind failed
-	startErrDtlsCert      = -13 // DTLS self-signed certificate generation failed
-	startErrCancelled     = -14 // startup cancelled before first stream was ready
-	startErrStreamFail    = -15 // all streams failed their first attempt, or transport startup timeout
-	startErrLoginTimeout  = -16 // VK login (auth/captcha) did not finish within loginTimeout
+	startErrResolvePeer    = -11 // net.ResolveUDPAddr(peer) failed (all branches)
+	startErrBindLocal      = -12 // net.ListenPacket local bind failed
+	startErrDtlsCert       = -13 // DTLS self-signed certificate generation failed
+	startErrCancelled      = -14 // startup cancelled before first stream was ready
+	startErrStreamFail     = -15 // all streams failed their first attempt, or transport startup timeout
+	startErrLoginTimeout   = -16 // VK login (auth/captcha) did not finish within loginTimeout
+	startErrVkAuthDisabled = -17 // VK API 9005 «anonymous calls are disabled»: терминальная ошибка сессии
 )
 
 // Дедлайн старта двухфазный. loginTimeout — лимит логина VK (auth + капча):
@@ -664,12 +739,31 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 		}
 	}
 
+	// Задача 98d: терминальная ошибка логина VK (API 9005, anonymous calls are
+	// disabled). Закрывается один раз при первом 9005: wgTurnProxyStart отменяет
+	// контекст (стоп всех стримов и фетчей) и возвращает startErrVkAuthDisabled.
+	// Повторные анонимные входы в закрытый звонок бесполезны — ждём действия
+	// пользователя (свежая ссылка звонка или вход в VK).
+	fatalAuth := make(chan struct{})
+	var fatalAuthOnce sync.Once
+	noteFatalAuth := func(err error) {
+		if !isVkAuthDisabledError(err) {
+			return
+		}
+		fatalAuthOnce.Do(func() {
+			close(fatalAuth)
+			turnLog("[PROXY] FATAL: VK disabled anonymous access to this call (error 9005) — stopping session, no retry")
+			reportProgress(ProgressError, "VK закрыл анонимный вход в этот звонок (нужна свежая ссылка звонка или вход в VK)")
+		})
+	}
+
 	// Setup credentials function based on mode
 	if mode == "wb" {
 		turnLog("[PROXY] Using WB credential mode")
 		globalGetCreds = func(ctx context.Context, link string, streamID int) (string, string, string, error) {
 			u, p, a, err := getCredsCached(ctx, link, streamID, wbFetch)
 			noteCredsReady(err)
+			noteFatalAuth(err)
 			return u, p, a, err
 		}
 	} else {
@@ -680,6 +774,7 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 		globalGetCreds = func(ctx context.Context, lk string, streamID int) (string, string, string, error) {
 			u, p, a, err := getCredsCached(ctx, lk, streamID, fetchVkCreds)
 			noteCredsReady(err)
+			noteFatalAuth(err)
 			return u, p, a, err
 		}
 	}
@@ -832,14 +927,26 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 			turnLog("[PROXY] First stream is ready, tunnel can start (in %s)", time.Since(startTs).Round(time.Millisecond))
 			reportProgress(ProgressReady, "туннель поднимается")
 			return 0
+		case <-fatalAuth:
+			// Задача 98d: VK закрыл анонимный вход (9005). Отменяем все стримы
+			// и фетчи; -17 в Kotlin не ретраится — карточка объясняет, что
+			// нужна свежая ссылка звонка или вход в VK.
+			cancel()
+			turnLog("[PROXY] Terminal VK auth error 9005 — aborting startup (in %s)", time.Since(startTs).Round(time.Millisecond))
+			return startErrVkAuthDisabled
 		case <-allFailed:
-			// Гонка: последний стрим мог стать готовым в тот же момент, что и
-			// закрытие allFailed — сначала перепроверяем ok.
+			// Гонка: в тот же момент, что и закрытие allFailed, последний стрим
+			// мог стать готовым (ok) или закрыть терминальный fatalAuth (9005) —
+			// сначала перепроверяем оба.
 			select {
 			case <-ok:
 				started = true
 				turnLog("[PROXY] First stream is ready (race with allFailed), tunnel can start (in %s)", time.Since(startTs).Round(time.Millisecond))
 				return 0
+			case <-fatalAuth:
+				cancel()
+				turnLog("[PROXY] Terminal VK auth error 9005 (race with allFailed) — aborting startup (in %s)", time.Since(startTs).Round(time.Millisecond))
+				return startErrVkAuthDisabled
 			default:
 			}
 			cancel()

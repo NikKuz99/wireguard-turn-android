@@ -85,6 +85,7 @@ object TurnProgressTracker {
     private var lastStage: TurnStage? = null
     private val durations = HashMap<TurnStage, Long>()
     private var demoMode = false            // debug-демо: poll-цикл не перетирает сценарий
+    private val suppressDown = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** Начать отслеживание подключения туннеля (сбрасывает предыдущее состояние). */
     fun beginTracking(tunnelName: String, phase: TurnPhase = TurnPhase.Connecting) {
@@ -107,13 +108,19 @@ object TurnProgressTracker {
      * идёт — не сбрасывает его.
      */
     fun ensureTracking(tunnelName: String) {
-        if (!isRelevant(tunnelName)) {
-            Log.d(TAG, "ensureTracking: begin tracking \"$tunnelName\"")
+        val st = _state.value
+        // Задача 98d: новый запуск не наследует прошлую ошибку — иначе после OFF→ON
+        // карточка мгновенно показывала старую «Ошибку» вместо «Подключения».
+        if (!isRelevant(tunnelName) || (st.tunnelName == tunnelName && st.phase == TurnPhase.Failed)) {
+            Log.d(TAG, "ensureTracking: begin tracking \"$tunnelName\" (phase was ${st.phase})")
             beginTracking(tunnelName)
         }
         // После ошибки poll-цикл остановлен — новый прогон Go должен оживить индикатор
         startPolling()
     }
+
+    /** Задача 98d: следующий onTunnelDown — откат оптимистичного UP протухшего запуска; пропустить. */
+    fun suppressNextDown() { suppressDown.set(true) }
 
     /** Пользователь сам выключил туннель — прогресс уходит без «ошибки». */
     fun onUserStop(tunnelName: String) {
@@ -171,6 +178,10 @@ object TurnProgressTracker {
      * рестарта и т.п.) — показываем это как ошибку, если причина ещё не известна.
      */
     fun onTunnelDown(tunnelName: String) {
+        if (suppressDown.compareAndSet(true, false)) {
+            Log.d(TAG, "onTunnelDown: suppressed (rollback of a superseded start)")
+            return
+        }
         val prev = _state.value
         if (prev.tunnelName != tunnelName) return
         if (prev.phase == TurnPhase.Connecting || prev.phase == TurnPhase.NetworkChange)
@@ -300,6 +311,8 @@ object TurnProgressTracker {
     fun hintFor(text: String): String? {
         val t = text.lowercase()
         return when {
+            "9005" in t || "anonymous calls are disabled" in t || "анонимный вход" in t ->
+                "VK закрыл анонимный вход в этот звонок. Нужна свежая ссылка звонка (создать новый VK-звонок и обновить её в конфиге туннеля) или вход в VK"
             "did not finish in 5 minutes" in t || "login timeout" in t ->
                 "вход в VK не завершился за 5 минут: сеть слишком медленная или VK недоступен; смените сеть и попробуйте снова"
             "no turn stream became ready" in t ->

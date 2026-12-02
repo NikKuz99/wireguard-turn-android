@@ -28,6 +28,7 @@ import com.wireguard.android.turn.TurnProgressTracker
 import com.wireguard.android.turn.TurnProxyManager
 import com.wireguard.android.turn.TurnSettings
 import com.wireguard.android.turn.TurnSettingsStore
+import com.wireguard.android.turn.TurnSupersededException
 import com.wireguard.android.util.ErrorMessages
 import com.wireguard.android.util.UserKnobs
 import com.wireguard.android.util.applicationScope
@@ -370,6 +371,9 @@ class TunnelManager(
                     }
                     is TurnProxyManager.TurnStartResult.Failure -> {
                         cleanupFailedTurnStartup(goBackend)
+                        // Задача 98d: сбой протухшего запуска не показываем как ошибку —
+                        // текущий запуск сам доведёт статус до конца.
+                        if (turnResult.superseded) throw TurnSupersededException(turnResult.message)
                         throw IllegalStateException(turnResult.message)
                     }
                 }
@@ -386,12 +390,15 @@ class TunnelManager(
             // original position. Only do this if we actually changed state above
             // (i.e. originalState was DOWN/TOGGLE and we optimistically set UP).
             if (originalState != Tunnel.State.UP) {
+                // Задача 98d: откат оптимистичного UP протухшего запуска приходит как
+                // DOWN в onTunnelDown и не должен ронять карточку свежего запуска.
+                if (e is TurnSupersededException) TurnProgressTracker.suppressNextDown()
                 tunnel.onStateChanged(originalState)
             }
             // Задача 98c: единая точка ошибки для всех путей подключения (тумблер,
             // восстановление после рестарта, Always-on) — иначе после рестарта сбой
             // оставал прогресс висеть в «Подключении».
-            if (starting) TurnProgressTracker.onFailed(tunnel.name, ErrorMessages[e])
+            if (starting && e !is TurnSupersededException) TurnProgressTracker.onFailed(tunnel.name, ErrorMessages[e])
         }
         if (throwable == null) {
             tunnel.onStateChanged(newState)

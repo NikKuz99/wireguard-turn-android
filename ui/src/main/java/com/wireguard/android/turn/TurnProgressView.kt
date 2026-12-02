@@ -95,7 +95,7 @@ class TurnProgressView @JvmOverloads constructor(
         val header = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         dot.layoutParams = LayoutParams(dp(14f), dp(14f)).apply { marginEnd = dp(10f) }
         title.appear(MR.attr.textAppearanceTitleSmall, bold = true)
-        title.maxLines = 1
+        title.maxLines = 2
         title.ellipsize = TextUtils.TruncateAt.END
         percent.appear(MR.attr.textAppearanceBodySmall)
         percent.setTextColor(color(MR.attr.colorOnSurfaceVariant))
@@ -306,7 +306,8 @@ class TurnProgressView @JvmOverloads constructor(
                 hint.text = when {
                     st.stuckMs != null -> buildString {
                         append("Уже ${st.stuckMs / 1000} с на этом этапе. ")
-                        append(capitalize(st.hint ?: ""))
+                        val h = capitalize(st.hint ?: "")
+                        append(if (h.isEmpty() || h.endsWith('.')) h else "$h.")
                         st.loginDeadlineAt?.let {
                             val rem = ((it - now) / 1000).coerceAtLeast(0)
                             append(" До таймаута входа ${rem / 60}:${String.format(Locale.ROOT, "%02d", rem % 60)}.")
@@ -392,7 +393,7 @@ class TurnProgressView @JvmOverloads constructor(
             val ms = st.stageDurations[stage]
             time.text = when {
                 status == StepStatus.DONE && ms != null -> formatSeconds(ms)
-                status == StepStatus.ERROR && st.stuckMs != null -> "${st.stuckMs / 1000} с"
+                (status == StepStatus.ERROR || status == StepStatus.ACTIVE) && st.stuckMs != null -> "${st.stuckMs / 1000} с"
                 else -> ""
             }
             time.visibility = if (time.text.isNullOrEmpty()) GONE else VISIBLE
@@ -401,6 +402,7 @@ class TurnProgressView @JvmOverloads constructor(
         footer.text = "Путь: ${st.activePath ?: "определяется"}" +
             (st.startedAt?.let { " · ${(now - it) / 1000} с" } ?: "")
         applyExpanded()
+        if (expanded && !expandedAlways) post { revealBottom() }
     }
 
     private fun applyExpanded() {

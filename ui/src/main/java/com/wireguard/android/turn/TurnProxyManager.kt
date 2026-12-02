@@ -37,7 +37,9 @@ class TurnProxyManager(private val context: Context) {
 
     sealed interface TurnStartResult {
         data object Success : TurnStartResult
-        data class Failure(val code: Int, val message: String) : TurnStartResult
+
+        /** superseded: запуск вытеснен новым (тумблер OFF→ON) — сбой протух, карточку не роняет (98d). */
+        data class Failure(val code: Int, val message: String, val superseded: Boolean = false) : TurnStartResult
     }
 
     // Mirror of start error codes in turn-client.go wgTurnProxyStart (keep in sync!)
@@ -49,11 +51,22 @@ class TurnProxyManager(private val context: Context) {
     // Задача 98c: логин VK (auth + капча) не завершился за 5 минут. Не ретраится:
     // повтор снова начал бы логин с нуля и серия из 4 попыток растянулась бы на 20 мин.
     private val startErrLoginTimeout = -16
-    
+    // Задача 98d: VK API 9005 «Call requires auth: anonymous calls are disabled» —
+    // VK закрыл анонимный вход в этот звонок. Терминальная ошибка: не ретраим ни в
+    // Go, ни здесь — нужна свежая ссылка звонка или вход в VK (действие пользователя).
+    private val startErrVkAuthDisabled = -17
+     
     // State
     private var activeTunnelName: String? = null
     private var activeSettings: TurnSettings? = null
     @Volatile private var userInitiatedStop: Boolean = false
+
+    // Задача 98d: эпоха запусков TURN. Каждое начало (onTunnelEstablished) и каждый
+    // ручной стоп (stopForTunnel) инкрементируют её. Сбой запуска, чья эпоха уже не
+    // последняя, протух: показывать его нельзя — он перебьёт статус свежего запуска
+    // (сценарий оператора: OFF→ON мгновенно показывал «Ошибка: …context canceled»
+    // от предыдущего запуска).
+    private val startEpoch = java.util.concurrent.atomic.AtomicLong(0)
     
     // Network tracking
     private val networkMonitor = PhysicalNetworkMonitor(context)
@@ -189,7 +202,15 @@ class TurnProxyManager(private val context: Context) {
             return TurnStartResult.Success
         }
 
-        val result = startWithRetry(tunnelName, turnSettings)
+        val epoch = startEpoch.incrementAndGet()
+        val result = startWithRetry(tunnelName, turnSettings, epoch)
+
+        if (result is TurnStartResult.Failure && epoch != startEpoch.get()) {
+            // Задача 98d: запуск вытеснен (тумблер OFF/ON или стоп) — его сбой относится
+            // к прошлому запуску и не должен показываться как ошибка подключения.
+            Log.w(TAG, "Stale TURN start failure for \"$tunnelName\" (epoch $epoch != ${startEpoch.get()}), superseded: ${result.message}")
+            return result.copy(superseded = true)
+        }
 
         if (result == TurnStartResult.Success) {
             // After initial start, allow network changes to trigger restarts.
@@ -211,9 +232,10 @@ class TurnProxyManager(private val context: Context) {
      * Network gate: while offline, wait for connectivity (up to 45s) instead
      * of burning attempts.
      */
-    private suspend fun startWithRetry(tunnelName: String, settings: TurnSettings): TurnStartResult {
+    private suspend fun startWithRetry(tunnelName: String, settings: TurnSettings, epoch: Long): TurnStartResult {
         var attempts = 0
-        while (currentCoroutineContext().isActive && !userInitiatedStop) {
+        // startEpoch.get() == epoch: запуск вытеснен — ретраи не имеют смысла (98d)
+        while (currentCoroutineContext().isActive && !userInitiatedStop && startEpoch.get() == epoch) {
             attempts++
             val result = startForTunnelInternal(tunnelName, settings)
             if (result is TurnStartResult.Success) return result
@@ -321,6 +343,7 @@ class TurnProxyManager(private val context: Context) {
                         startErrCancelled -> "Failed to start TURN proxy: startup was cancelled by restart or tunnel stop. (error $ret)"
                         startErrStreamFail -> "Failed to start TURN proxy: no TURN stream became ready in time (network or credentials). (error $ret)"
                         startErrLoginTimeout -> "Failed to start TURN proxy: VK login (auth/captcha) did not finish in 5 minutes — network too slow or VK unavailable. (error $ret)"
+                        startErrVkAuthDisabled -> "Failed to start TURN proxy: VK disabled anonymous access to this call (VK API 9005, anonymous calls are disabled). A fresh join link (create a new VK call and update it in the tunnel config) or a VK login is required. (error $ret)"
                         else -> "Failed to start TURN proxy (error $ret)"
                     }
                     Log.e(TAG, msg)
@@ -335,6 +358,8 @@ class TurnProxyManager(private val context: Context) {
     suspend fun stopForTunnel(tunnelName: String) =
         withContext(Dispatchers.IO) {
             userInitiatedStop = true
+            // Задача 98d: стоп вытесняет любой идущий запуск — его поздний сбой протухнет.
+            startEpoch.incrementAndGet()
             activeTunnelName = null
             activeSettings = null
             lastKnownNetwork = null
@@ -408,3 +433,7 @@ class TurnProxyManager(private val context: Context) {
         private const val ERROR_START_CANCELLED = -1002
     }
 }
+
+
+/** Задача 98d: запуск TURN вытеснен новым (тумблер OFF→ON) — не ошибка пользователя. */
+class TurnSupersededException(message: String) : Exception(message)
