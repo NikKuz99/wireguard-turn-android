@@ -50,6 +50,9 @@ static jmethodID inet_address_get_host_method;
 static jclass turn_backend_class_global = NULL;
 static jmethodID on_captcha_required_method = NULL;
 
+// VK login handler (TZ93.1)
+static jmethodID on_vk_login_required_method = NULL;
+
 
 // Helper to update the cached Network object
 static void update_current_network(JNIEnv *env, jlong handle)
@@ -134,6 +137,8 @@ JNIEXPORT void JNICALL Java_com_wireguard_android_backend_TurnBackend_wgSetVpnSe
 			if (tb_class) {
 				turn_backend_class_global = (*env)->NewGlobalRef(env, tb_class);
 				on_captcha_required_method = (*env)->GetStaticMethodID(env, turn_backend_class_global, "onCaptchaRequired", "(Ljava/lang/String;)Ljava/lang/String;");
+				// TZ93.1: VK login handler (no args, returns cookie-header string).
+				on_vk_login_required_method = (*env)->GetStaticMethodID(env, turn_backend_class_global, "onVkLoginRequired", "()Ljava/lang/String;");
 				(*env)->DeleteLocalRef(env, tb_class);
 			}
 		}
@@ -581,6 +586,55 @@ const char* requestCaptcha(const char* redirect_uri)
 
 	__android_log_print(ANDROID_LOG_INFO, "WireGuard/JNI",
 		"requestCaptcha: returning %s", result ? "token" : "NULL");
+	return result;
+}
+
+// TZ93.1: Called from Go to request a VK login from the Android UI.
+// Blocks until the user completes the login (VkLoginActivity) or timeout.
+// Returns a malloc'd cookie-header string that the caller (Go) must free.
+const char* requestVkLogin(void)
+{
+	JNIEnv *env;
+	int attached = 0;
+	const char* result = NULL;
+
+	if (!java_vm || !turn_backend_class_global || !on_vk_login_required_method) {
+		__android_log_print(ANDROID_LOG_ERROR, "WireGuard/JNI",
+			"requestVkLogin: JNI not initialized (vm=%p, class=%p, method=%p)",
+			java_vm, turn_backend_class_global, on_vk_login_required_method);
+		return NULL;
+	}
+
+	if ((*java_vm)->GetEnv(java_vm, (void **)&env, JNI_VERSION_1_6) == JNI_EDETACHED) {
+		if ((*java_vm)->AttachCurrentThread(java_vm, &env, NULL) != 0) {
+			__android_log_print(ANDROID_LOG_ERROR, "WireGuard/JNI",
+				"requestVkLogin: AttachCurrentThread failed");
+			return NULL;
+		}
+		attached = 1;
+	}
+
+	jstring j_result = (jstring)(*env)->CallStaticObjectMethod(env, turn_backend_class_global,
+		on_vk_login_required_method);
+
+	if ((*env)->ExceptionCheck(env)) {
+		__android_log_print(ANDROID_LOG_ERROR, "WireGuard/JNI",
+			"requestVkLogin: exception occurred");
+		(*env)->ExceptionClear(env);
+	} else if (j_result != NULL) {
+		const char* str = (*env)->GetStringUTFChars(env, j_result, NULL);
+		if (str && strlen(str) > 0) {
+			result = strdup(str);
+		}
+		(*env)->ReleaseStringUTFChars(env, j_result, str);
+		(*env)->DeleteLocalRef(env, j_result);
+	}
+
+	if (attached)
+		(*java_vm)->DetachCurrentThread(java_vm);
+
+	__android_log_print(ANDROID_LOG_INFO, "WireGuard/JNI",
+		"requestVkLogin: returning %s", result ? "cookie" : "NULL");
 	return result;
 }
 

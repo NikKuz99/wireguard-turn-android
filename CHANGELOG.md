@@ -5,6 +5,28 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.9.2] - 2026-12-07
+
+### Добавлено
+
+- Вход в VK и авторизованная выдача TURN-кредов (задача TZ93.1). VK закрыл
+  анонимный вход в звонки (VK API 9005), поэтому клиент с входом в VK сам
+  создаёт звонок (calls.start, без peer_id — как MRTT v1.4) и получает креды
+  авторизованной цепочкой: web_token → calls.getSettings →
+  messages.getCallToken → auth.anonymLogin (client_version внутри
+  session_data) → calls.start → vchat.joinConversationByLink. Схема — канон
+  исследования (задачи 98d/99/92.2, Доп.78); реализация собственная — новый
+  пакет vkauth без cgo (GPL-код MRTT не копировался), 14 юнит-тестов
+  гоняются на любом хосте.
+- Экран входа — обычный WebView (VK ID): без перехвата трафика, без
+  SSL-обхода и без инъекций JS; вход подтверждается появлением сессионной
+  cookie remixsid. Открывается автоматически при подключении, если сессии
+  нет или она истекла; сессия хранится только в приватном каталоге
+  приложения (0600) и переживает перезапуск. web_token кэшируется на 12
+  часов и перевыпускается автоматически при VK API error 5.
+- Анонимная цепочка по ссылке из конфига остаётся фолбэком (терминальная
+  ошибка 9005 — как в задаче 98d).
+
 ## [1.9.0] - 2026-12-01
 
 ### Добавлено

@@ -771,8 +771,13 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 		parts := strings.Split(vklink, "join/")
 		link := parts[len(parts)-1]
 		if idx := strings.IndexAny(link, "/?#"); idx != -1 { link = link[:idx] }
+		// TZ93.1 (creds-swap): при входе VK креды выдаёт авторизованная
+		// цепочка (vk_auth_bridge.go → vkauth: web_token → … → calls.start
+		// → joinConversationByLink, звонок создаёт сам клиент); без входа —
+		// прежняя анонимная цепочка по ссылке из конфига (терминальная
+		// 9005 остаётся фолбэком, как в 98d).
 		globalGetCreds = func(ctx context.Context, lk string, streamID int) (string, string, string, error) {
-			u, p, a, err := getCredsCached(ctx, lk, streamID, fetchVkCreds)
+			u, p, a, err := getCredsCached(ctx, lk, streamID, fetchVkCredsWithLogin)
 			noteCredsReady(err)
 			noteFatalAuth(err)
 			return u, p, a, err

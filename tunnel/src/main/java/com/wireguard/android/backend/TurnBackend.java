@@ -140,6 +140,48 @@ public final class TurnBackend {
 
     // --- End captcha support ---
 
+    // --- VK login (TZ93.1): авторизованный флоу выдачи TURN-кредов ---
+
+    // Login handler: called when the authorized VK flow needs a login
+    // (no saved session or the session expired). Opens VkLoginActivity
+    // and returns the fresh session cookie header, or "" on failure/timeout.
+    private static volatile Function<Void, String> vkLoginHandler;
+
+    /**
+     * Sets the VK login handler. Call this once at manager creation.
+     * @param handler Function that opens the VK login screen and returns the session cookie header
+     */
+    public static void setVkLoginHandler(@Nullable Function<Void, String> handler) {
+        vkLoginHandler = handler;
+        Log.d(TAG, "VK login handler " + (handler != null ? "registered" : "cleared"));
+    }
+
+    /**
+     * Called from JNI (Go thread) when the authorized VK flow needs a login.
+     * Blocks the calling thread until the login completes (deadline 280 s in
+     * the activity, below the 5-minute login timeout of task 98c).
+     * @return cookie header string, or empty string on failure/timeout
+     */
+    @SuppressWarnings("unused") // Called from native code
+    public static String onVkLoginRequired() {
+        Log.d(TAG, "onVkLoginRequired called");
+        Function<Void, String> handler = vkLoginHandler;
+        if (handler == null) {
+            Log.e(TAG, "No VK login handler registered!");
+            return "";
+        }
+        try {
+            String result = handler.apply(null);
+            Log.d(TAG, "VK login handler returned: " + (result != null && !result.isEmpty() ? "cookie" : "empty"));
+            return result != null ? result : "";
+        } catch (Exception e) {
+            Log.e(TAG, "VK login handler threw exception", e);
+            return "";
+        }
+    }
+
+    // --- End VK login support ---
+
     public static native void wgSetVpnService(@Nullable VpnService service);
 
     /**
@@ -196,6 +238,14 @@ public final class TurnBackend {
 
     // Задача 98: текущая стадия подключения + события (JSON) для экрана прогресса.
     public static native String wgTurnProgressState();
+
+    // TZ93.1: сессия VK для авторизованного флоу (cookie — только собственный
+    // вход пользователя). Go сохраняет её в <filesDir>/vk_login.json (путь —
+    // wgTurnSetVkLoginPath) и использует в цепочке выдачи TURN-кредов;
+    // анонимная цепочка остаётся фолбэком.
+    public static native void wgTurnSetVkLogin(String cookie, String account);
+    public static native void wgTurnSetVkLoginPath(String path);
+    public static native String wgTurnVkLoginState();
 
     private static final String TAG = "WireGuard/TurnBackend";
 }

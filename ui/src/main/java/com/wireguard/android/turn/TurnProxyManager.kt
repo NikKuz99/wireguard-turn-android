@@ -74,7 +74,21 @@ class TurnProxyManager(private val context: Context) {
     
     init {
         networkMonitor.start()
-        
+
+        // TZ93.1: авторизованный VK-флоу. Регистрируем обработчик входа — Go
+        // зовёт onVkLoginRequired из фетчера кредов, когда сессии нет или она
+        // истекла; экран входа (свой аккаунт пользователя) открывается прямо
+        // при подключении. Путь файла сессии — Go сам восстановит сохранённый
+        // вход и будет персистить обновления (0600, приватный каталог).
+        TurnBackend.setVkLoginHandler { com.wireguard.android.activity.VkLoginActivity.login(context) }
+        try {
+            TurnBackend.wgTurnSetVkLoginPath(
+                java.io.File(context.filesDir, "vk_login.json").absolutePath
+            )
+        } catch (e: Throwable) {
+            Log.w(TAG, "wgTurnSetVkLoginPath failed: ${e.message}")
+        }
+
         scope.launch {
             networkMonitor.bestNetwork.collectLatest { network ->
                 if (network != null) {
@@ -343,7 +357,7 @@ class TurnProxyManager(private val context: Context) {
                         startErrCancelled -> "Failed to start TURN proxy: startup was cancelled by restart or tunnel stop. (error $ret)"
                         startErrStreamFail -> "Failed to start TURN proxy: no TURN stream became ready in time (network or credentials). (error $ret)"
                         startErrLoginTimeout -> "Failed to start TURN proxy: VK login (auth/captcha) did not finish in 5 minutes — network too slow or VK unavailable. (error $ret)"
-                        startErrVkAuthDisabled -> "Failed to start TURN proxy: VK disabled anonymous access to this call (VK API 9005, anonymous calls are disabled). A fresh join link (create a new VK call and update it in the tunnel config) or a VK login is required. (error $ret)"
+                        startErrVkAuthDisabled -> "Failed to start TURN proxy: VK disabled anonymous access to this call (VK API 9005, anonymous calls are disabled). Log in to your VK account — the login screen opens automatically during connection; a fresh join link (create a new VK call and update it in the tunnel config) only helps anonymous mode. (error $ret)"
                         else -> "Failed to start TURN proxy (error $ret)"
                     }
                     Log.e(TAG, msg)
