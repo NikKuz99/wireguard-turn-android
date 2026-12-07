@@ -89,6 +89,35 @@ class TurnProxyManager(private val context: Context) {
             Log.w(TAG, "wgTurnSetVkLoginPath failed: ${e.message}")
         }
 
+        // TZ93.3b: экран вкл/выкл — low-power для keepalive стримов (реже
+        // при простое с выключенным экраном, мгновенный burst при включении).
+        val screenReceiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context?, i: android.content.Intent?) {
+                try {
+                    when (i?.action) {
+                        android.content.Intent.ACTION_SCREEN_OFF -> TurnBackend.wgTurnSetLowPower(true)
+                        android.content.Intent.ACTION_SCREEN_ON -> TurnBackend.wgTurnSetLowPower(false)
+                    }
+                } catch (e: Throwable) {
+                    Log.w(TAG, "wgTurnSetLowPower failed: ${e.message}")
+                }
+            }
+        }
+        try {
+            val screenFilter = android.content.IntentFilter().apply {
+                addAction(android.content.Intent.ACTION_SCREEN_OFF)
+                addAction(android.content.Intent.ACTION_SCREEN_ON)
+            }
+            if (Build.VERSION.SDK_INT >= 33) {
+                context.registerReceiver(screenReceiver, screenFilter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                context.registerReceiver(screenReceiver, screenFilter)
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "screen receiver registration failed: ${e.message}")
+        }
+
         scope.launch {
             networkMonitor.bestNetwork.collectLatest { network ->
                 if (network != null) {

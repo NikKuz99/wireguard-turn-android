@@ -247,5 +247,8 @@ public final class TurnBackend {
     public static native void wgTurnSetVkLoginPath(String path);
     public static native String wgTurnVkLoginState();
 
+    // TZ93.3b: экран выключен — keepalive стримов при простое реже (Doze).
+    public static native void wgTurnSetLowPower(boolean lowPower);
+
     private static final String TAG = "WireGuard/TurnBackend";
 }

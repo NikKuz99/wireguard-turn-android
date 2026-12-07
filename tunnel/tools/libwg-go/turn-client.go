@@ -126,6 +126,10 @@ type stream struct {
 	ctx       context.Context
 	id        int
 	in        chan []byte
+	// prio — приоритетный канал (TZ93.3a): мелкие пакеты (ACK/keepalive
+	// внутреннего TCP внутри WG-шифротекста) и keepalive-кадры ливнесса идут
+	// мимо очереди объёмных данных, чтобы не застревать за большим чанком.
+	prio      chan []byte
 	out       net.PacketConn
 	peer      atomic.Pointer[net.Addr] // Last seen addr from WireGuard
 	ready     atomic.Bool
@@ -158,6 +162,10 @@ var (
 func (s *stream) run(link string, peer *net.UDPAddr, udp bool, okchan chan<- struct{}, turnIp string, turnPort int, peerType string) {
 	firstFailReported := false
 	credsFails := 0 // повторные creds-ошибки: нарастающий бэкофф (задача 98d)
+	// TZ93.3c: фолбэк TURN-over-TCP при UDP-шейпинге — см. turn_transport.go.
+	// Фолбэк однонаправленный (UDP→TCP): ручной выбор TCP не трогаем.
+	transportFails := 0
+	useUDP := udp
 	for {
 		select {
 		case <-s.ctx.Done(): return
@@ -217,7 +225,7 @@ func (s *stream) run(link string, peer *net.UDPAddr, udp bool, okchan chan<- str
 				Control: protectControl,
 			}
 			var turnConn net.PacketConn
-			if udp {
+			if useUDP {
 				c, err := dialer.DialContext(sCtx, "udp", addr)
 				if err != nil { return fmt.Errorf("TURN UDP dial failed: %w", err) }
 				defer c.Close()
@@ -276,6 +284,18 @@ func (s *stream) run(link string, peer *net.UDPAddr, udp bool, okchan chan<- str
 			if isCancelledStartupError(err) {
 				turnLog("[STREAM %d] Startup cancelled — stopping stream retries", s.id)
 				return
+			}
+			// TZ93.3c: транспортный сбой (dial/allocate/DTLS) копим к фолбэку
+			// на TURN-over-TCP; не-транспортный сбой сбрасывает счётчик.
+			if isTransportError(err) {
+				transportFails++
+				if transportFallback(useUDP, transportFails) {
+					useUDP = false
+					turnLog("[STREAM %d] TZ93.3c: %d транспортных сбоев подряд на UDP — фолбэк на TURN-over-TCP", s.id, transportFails)
+					reportProgress(ProgressTurn, "переключение стрима на TURN-over-TCP (UDP шейпится)")
+				}
+			} else {
+				transportFails = 0
 			}
 			// Первая неудача стрима — сигнал для allFailed-детекта старта.
 			if !firstFailReported {
@@ -395,21 +415,37 @@ func (s *stream) runNoDTLS(ctx context.Context, relayConn net.PacketConn, peer *
 	wg := sync.WaitGroup{}
 	wg.Add(2)
 
-	// WireGuard backend (s.in channel) -> TURN -> WireGuard server (TX)
+	// WireGuard backend (s.prio/s.in channel) -> TURN -> WireGuard server (TX).
+	// TZ93.3a: prio-канал читается первым — мелкие пакеты (ACK/keepalive
+	// внутреннего TCP) и keepalive-кадры ливнесса не застревают за большим
+	// чанком объёмных данных.
 	go func() {
 		defer wg.Done(); defer sCancel()
+		send := func(b []byte) bool {
+			_, err := relayConn.WriteTo(b, peer)
+			packetPool.Put(b[:cap(b)])
+			if err != nil {
+				noDtlsTxDropCount.Add(1)
+				turnLog("[STREAM %d] TX error: %v", s.id, err)
+				return false
+			}
+			return true
+		}
 		for {
 			select {
-			case <-sCtx.Done(): return
-			case b := <-s.in:
-                _, err := relayConn.WriteTo(b, peer)
-                packetPool.Put(b[:cap(b)])
-
-                if err != nil {
-					noDtlsTxDropCount.Add(1)
-					turnLog("[STREAM %d] TX error: %v", s.id, err)
+			case b := <-s.prio:
+				if !send(b) {
 					return
 				}
+				continue
+			default:
+			}
+			select {
+			case <-sCtx.Done(): return
+			case b := <-s.prio:
+				if !send(b) { return }
+			case b := <-s.in:
+				if !send(b) { return }
 			}
 		}
 	}()
@@ -577,30 +613,43 @@ func (s *stream) runDTLS(ctx context.Context, relayConn net.PacketConn, peer *ne
 
 	wg.Add(2)
 
-	// WireGuard -> DTLS (TX)
+	// WireGuard -> DTLS (TX). TZ93.3a: prio-канал первым (см. runNoDTLS TX).
 	go func() {
 		defer wg.Done(); defer sCancel()
+		send := func(b []byte) bool {
+			// Watchdog (only active if watchdogTimeout > 0)
+			if s.watchdogTimeout > 0 && time.Since(time.Unix(lastRx.Load(), 0)) > time.Duration(s.watchdogTimeout)*time.Second {
+				packetPool.Put(b[:cap(b)])
+				dtlsTxDropCount.Add(1)
+				turnLog("[STREAM %d] TX watchdog timeout (%ds)", s.id, s.watchdogTimeout)
+				return false
+			}
+
+			_, err := dtlsConn.Write(b)
+			packetPool.Put(b[:cap(b)])
+
+			if err != nil {
+				dtlsTxDropCount.Add(1)
+				turnLog("[STREAM %d] TX error: %v", s.id, err)
+				return false
+			}
+			return true
+		}
 		for {
 			select {
+			case b := <-s.prio:
+				if !send(b) {
+					return
+				}
+				continue
+			default:
+			}
+			select {
 			case <-sCtx.Done(): return
+			case b := <-s.prio:
+				if !send(b) { return }
 			case b := <-s.in:
-
-				// Watchdog (only active if watchdogTimeout > 0)
-				if s.watchdogTimeout > 0 && time.Since(time.Unix(lastRx.Load(), 0)) > time.Duration(s.watchdogTimeout)*time.Second {
-				    packetPool.Put(b[:cap(b)])
-					dtlsTxDropCount.Add(1)
-					turnLog("[STREAM %d] TX watchdog timeout (%ds)", s.id, s.watchdogTimeout)
-					return
-				}
-
-				_, err := dtlsConn.Write(b)
-				packetPool.Put(b[:cap(b)])
-
-				if err != nil {
-					dtlsTxDropCount.Add(1)
-					turnLog("[STREAM %d] TX error: %v", s.id, err)
-					return
-				}
+				if !send(b) { return }
 			}
 		}
 	}()
@@ -867,7 +916,7 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 		}
 	}
 	for i := 0; i < int(n); i++ {
-		streams[i] = &stream{ctx: ctx, id: i, in: make(chan []byte, 512), out: lc, sessionID: sessionID, cert: &cert, watchdogTimeout: watchdogTimeout, onFirstFail: onFirstFail}
+		streams[i] = &stream{ctx: ctx, id: i, in: make(chan []byte, 512), prio: make(chan []byte, 64), out: lc, sessionID: sessionID, cert: &cert, watchdogTimeout: watchdogTimeout, onFirstFail: onFirstFail}
 		go streams[i].run(link, peer, udp != 0, ok, turnIp, turnPort, peerType)
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -875,43 +924,104 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	// Start VK hosts metrics collector (background)
 	vkHosts.StartMetricsCollector(ctx)
 
+	// TZ93.3a: адаптивная чанковая раздача вместо чистого round-robin.
+	// Round-robin по одному пакету гонял каждый пакет через другой TURN-релей
+	// с разной задержкой: reorder на сервере → TCP внутри туннеля считает это
+	// потерями → коллапс окна. Теперь чанк из N подряд пакетов идёт в один
+	// стрим (in-order внутри чанка), между чанками — разные релеи (агрегат).
+	// Мелкие пакеты (dispatchPrioMax) идут через приоритетный канал стрима.
 	go func() {
 		nStreams := int(len(streams))
-		var lastUsed int = 0
+		disp := hubDispatcher{}
+		clock := newDispatchClock()
 
 		for {
-		    b := packetPool.Get().([]byte)[:iPacketBuffMaxSize]
+			b := packetPool.Get().([]byte)[:iPacketBuffMaxSize]
 			nRead, addr, err := lc.ReadFrom(b)
 			if err != nil {
-			    packetPool.Put(b[:cap(b)])
-			    return
+				packetPool.Put(b[:cap(b)])
+				return
 			}
 
-			// Round-Robin selection
-			lastUsed = (lastUsed + 1) % nStreams
-
-            var s *stream
-            for i := 0; i < nStreams; i++ {
-            	st := streams[(lastUsed+i)%nStreams]
-            	if st.ready.Load() {
-            		s = st
-            		break
-            	}
-            }
-
-            if s == nil {
-                packetPool.Put(b[:cap(b)])
-            	continue
-            }
+			dec := disp.next(nStreams, nRead, clock.nowMs())
 
 			returnAddr := addr
-			s.peer.Store(&returnAddr)
+			sent := false
+			if dec.prio {
+				// Мелкий пакет: приоритетные каналы, начиная с текущего стрима
+				// чанка; все полны — уйдёт обычным путём ниже.
+				for i := 0; i < nStreams && !sent; i++ {
+					st := streams[(dec.index+i)%nStreams]
+					if !st.ready.Load() {
+						continue
+					}
+					st.peer.Store(&returnAddr)
+					select {
+					case st.prio <- b[:nRead]:
+						sent = true
+					default:
+					}
+				}
+			}
+			if !sent {
+				for i := 0; i < nStreams; i++ {
+					st := streams[(dec.index+i)%nStreams]
+					if !st.ready.Load() {
+						continue
+					}
+					st.peer.Store(&returnAddr)
+					select {
+					case st.in <- b[:nRead]:
+						sent = true
+					default:
+						// Выбранный стрим захлебнулся — новый чанк на следующем.
+						disp.skip(nStreams)
+					}
+					if sent {
+						break
+					}
+				}
+			}
+			if !sent {
+				packetPool.Put(b[:cap(b)])
+			}
+		}
+	}()
 
+	// TZ93.3b: keepalive стримов + Doze-liveness. При простое туннеля держит
+	// NAT оператора и разрешения TURN-аллокаций живыми (иначе первый пакет
+	// после тишины уходит в чёрную дыру до переподключения), а регулярные
+	// мелкие кадры на каждом релее выглядят как активный звонок. Выход из
+	// заморозки (Doze/сон, провал монотонных часов) — немедленный keepalive.
+	go func() {
+		planner := newLivenessPlanner(time.Now())
+		ticker := time.NewTicker(livenessTick)
+		defer ticker.Stop()
+		for {
 			select {
-			case s.in <- b[:nRead]:
-				// Packet queued successfully
-			default:
-                packetPool.Put(b[:cap(b)])
+			case <-ctx.Done():
+				return
+			case now := <-ticker.C:
+				st := planner.step(now, livenessLowPower.Load())
+				if !st.sendKeepalive {
+					continue
+				}
+				if st.woke {
+					turnLog("[LIVENESS] пробуждение (Doze/экран) — keepalive на все стримы")
+				}
+				for _, s := range streams {
+					if !s.ready.Load() {
+						continue
+					}
+					// Буфер из пула (полный cap) — TX-горутина вернёт его в пул.
+					kb := packetPool.Get().([]byte)[:iPacketBuffMaxSize]
+					n := keepalivePayload(kb, now)
+					select {
+					case s.prio <- kb[:n]:
+					default:
+						packetPool.Put(kb[:cap(kb)])
+					}
+				}
 			}
 		}
 	}()

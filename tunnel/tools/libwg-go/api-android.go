@@ -207,6 +207,14 @@ func wgGetConfig(tunnelHandle int32) *C.char {
 	return C.CString(settings)
 }
 
+// wgTurnSetLowPower — экран выключен/включён (TZ93.3b): keepalive стримов
+// при простое реже, пороги ливнесса мягче — радио спит.
+//
+//export wgTurnSetLowPower
+func wgTurnSetLowPower(on C.int) {
+	livenessSetLowPower(on != 0)
+}
+
 //export wgVersion
 func wgVersion() *C.char {
 	info, ok := debug.ReadBuildInfo()
