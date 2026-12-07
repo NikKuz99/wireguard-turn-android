@@ -22,7 +22,10 @@ export CGO_ENABLED := 1
 
 default: $(DESTDIR)/libwg-go.so
 
-$(DESTDIR)/libwg-go.so: go.mod
+# TZ93-STAND-4: зависимости .so — все исходники пакета (иначе правки .go/jni.c
+# не триггерят пересборку: make считал .so актуальным, т.к. новее go.mod).
+GO_SOURCES := $(wildcard *.go) $(wildcard */*.go) jni.c
+$(DESTDIR)/libwg-go.so: $(GO_SOURCES) go.mod
 	go build -a -tags linux -ldflags="-checklinkname=0 -X golang.zx2c4.com/wireguard/ipc.socketDirectory=/data/data/$(ANDROID_PACKAGE_NAME)/cache/wireguard -buildid=" -v -trimpath -buildvcs=false -o "$@" -buildmode c-shared
 
 .DELETE_ON_ERROR:
