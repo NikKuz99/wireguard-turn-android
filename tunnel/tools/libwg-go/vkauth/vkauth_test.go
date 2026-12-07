@@ -468,3 +468,52 @@ func TestTransportErrorWrapped(t *testing.T) {
 		t.Fatalf("err = %v, хочу transport-ошибку с причиной", err)
 	}
 }
+
+
+// TZ93-STAND-4: error 5 на messages.getCallToken — перевыпуск web_token и повтор.
+func TestCallTokenError5Reissue(t *testing.T) {
+	c, tt := newTestClient(func(url string, n int, form url.Values, header map[string]string) (string, error) {
+		switch url {
+		case LoginVKURL:
+			return fmt.Sprintf(`{"data":{"access_token":"WEBTOK%d"}}`, n+1), nil
+		case APIVKHost + "messages.getCallToken":
+			if n == 0 {
+				return `{"error":{"error_code":5,"error_msg":"User authorization failed"}}`, nil
+			}
+			return `{"response":{"token":"CALLTOK","api_base_url":"https://calls.okcdn.ru/"}}`, nil
+		default:
+			return happyRoute(url, form), nil
+		}
+	})
+
+	creds, err := c.FetchTurnCreds(context.Background())
+	if err != nil {
+		t.Fatalf("FetchTurnCreds с перевыпуском callToken: %v", err)
+	}
+	if creds.Username != "user1" {
+		t.Fatalf("creds.Username = %q", creds.Username)
+	}
+	if n := tt.countFor(LoginVKURL); n != 2 {
+		t.Errorf("web_token запрошен %d раз, want 2 (перевыпуск по error 5)", n)
+	}
+}
+
+// TZ93-STAND-4: вечный error 5 на callToken (даже со свежим web_token) —
+// ErrCookiesDead, чтобы мост открыл повторный вход через UI.
+func TestCallTokenError5PersistentCookiesDead(t *testing.T) {
+	c, _ := newTestClient(func(url string, n int, form url.Values, header map[string]string) (string, error) {
+		switch url {
+		case LoginVKURL:
+			return fmt.Sprintf(`{"data":{"access_token":"WEBTOK%d"}}`, n+1), nil
+		case APIVKHost + "messages.getCallToken":
+			return `{"error":{"error_code":5,"error_msg":"User authorization failed"}}`, nil
+		default:
+			return happyRoute(url, form), nil
+		}
+	})
+
+	_, err := c.FetchTurnCreds(context.Background())
+	if !errors.Is(err, ErrCookiesDead) {
+		t.Fatalf("err = %v, want ErrCookiesDead", err)
+	}
+}

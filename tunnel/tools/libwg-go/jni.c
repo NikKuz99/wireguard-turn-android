@@ -24,6 +24,9 @@ extern void wgSetDnsCachePath(const char *path);
 extern void wgSaveDnsCacheNow();
 extern char *wgTurnProgressState(void);
 extern char *wgDiagnosticsRun(char *req_json);
+extern void wgTurnSetVkLogin(char *cookie, char *account);
+extern void wgTurnSetVkLoginPath(char *path);
+extern char *wgTurnVkLoginState(void);
 
 static JavaVM *java_vm;
 static jobject vpn_service_global;
@@ -236,6 +239,56 @@ int wgProtectSocket(int fd)
 	if (attached)
 		(*java_vm)->DetachCurrentThread(java_vm);
 	return ret;
+}
+
+/* TZ93.1 fix (STAND-4): JNI-обёртки сессии VK. Go-экспорты были
+ * (vk_auth_bridge.go), но JNI-слоя не было: wgTurnSetVkLoginPath падал
+ * UnsatisfiedLinkError, путь не ставился и vk_login.json не писался. */
+JNIEXPORT void JNICALL
+Java_com_wireguard_android_backend_TurnBackend_wgTurnSetVkLogin(JNIEnv *env, jclass c, jstring cookie, jstring account)
+{
+	if (cookie == NULL) {
+		wgTurnSetVkLogin("", "");
+		return;
+	}
+	const char *ccookie = (*env)->GetStringUTFChars(env, cookie, NULL);
+	if (ccookie == NULL)
+		return;
+	const char *caccount = "";
+	if (account != NULL) {
+		caccount = (*env)->GetStringUTFChars(env, account, NULL);
+		if (caccount == NULL) {
+			(*env)->ReleaseStringUTFChars(env, cookie, ccookie);
+			return;
+		}
+	}
+	wgTurnSetVkLogin((char *)ccookie, (char *)caccount);
+	(*env)->ReleaseStringUTFChars(env, cookie, ccookie);
+	if (account != NULL)
+		(*env)->ReleaseStringUTFChars(env, account, caccount);
+}
+
+JNIEXPORT void JNICALL
+Java_com_wireguard_android_backend_TurnBackend_wgTurnSetVkLoginPath(JNIEnv *env, jclass c, jstring path)
+{
+	if (path == NULL)
+		return;
+	const char *cpath = (*env)->GetStringUTFChars(env, path, NULL);
+	if (cpath == NULL)
+		return;
+	wgTurnSetVkLoginPath((char *)cpath);
+	(*env)->ReleaseStringUTFChars(env, path, cpath);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_wireguard_android_backend_TurnBackend_wgTurnVkLoginState(JNIEnv *env, jclass c)
+{
+	char *res = wgTurnVkLoginState();
+	if (res == NULL)
+		return (*env)->NewStringUTF(env, "{}");
+	jstring jres = (*env)->NewStringUTF(env, res);
+	free(res);
+	return jres;
 }
 
 /* Task 25: единственный вход Kotlin->Go для диагностики.

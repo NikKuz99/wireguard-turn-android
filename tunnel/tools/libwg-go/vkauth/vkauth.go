@@ -341,7 +341,27 @@ func (c *Client) callToken(ctx context.Context) (token, apiBase string, err erro
 	form := url.Values{"v": {c.APIVersion}, "env": {"production"}}
 	body, err := c.bearer(ctx, "messages.getCallToken", c.webToken, form)
 	if err != nil {
-		return "", "", err
+		var apiErr *APIError
+		if !errors.As(err, &apiErr) || !apiErr.IsTokenExpired() {
+			return "", "", err
+		}
+		// TZ93-STAND-4: error 5 на callToken — перевыпуск web_token и один
+		// повтор (как calls.start). Свежий web_token тоже не принят — cookie-
+		// сессия мертва: ErrCookiesDead -> мост откроет повторный вход (UI).
+		c.logf("callToken: web_token отозван (error 5) — перевыпуск и повтор")
+		c.webToken = ""
+		c.webTokenAt = time.Time{}
+		if _, werr := c.webTokenLocked(ctx); werr != nil {
+			return "", "", werr
+		}
+		body, err = c.bearer(ctx, "messages.getCallToken", c.webToken, form)
+		if err != nil {
+			var apiErr2 *APIError
+			if errors.As(err, &apiErr2) && apiErr2.IsTokenExpired() {
+				return "", "", fmt.Errorf("%w (messages.getCallToken: %v)", ErrCookiesDead, err)
+			}
+			return "", "", err
+		}
 	}
 	var r struct {
 		Response struct {
