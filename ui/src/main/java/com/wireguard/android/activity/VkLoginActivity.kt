@@ -34,6 +34,41 @@ import java.util.concurrent.TimeUnit
  * возвращаем его в Go (requestVkLogin); Go сохраняет сессию на диск и
  * использует в авторизованной цепочке выдачи TURN-кредов.
  */
+/**
+ * Немедленный провод сессии в Go-стор (TZ93.1 follow-up). Выделен в шов,
+ * чтобы логику можно было покрыть JVM-юнит-тестом без Android-рантайма:
+ * по умолчанию синк зовёт TurnBackend.wgTurnSetVkLogin, тест подменяет его.
+ */
+internal object VkLoginSessionSink {
+    private const val TAG = "WireGuard/VkLoginActivity"
+
+    /** Синк по умолчанию — платформенный JNI-вызов; в тестах подменяется. */
+    @Volatile
+    internal var pushToGo: (cookie: String, account: String) -> Unit = { cookie, account ->
+        try {
+            com.wireguard.android.backend.TurnBackend.wgTurnSetVkLogin(cookie, account)
+        } catch (t: Throwable) {
+            Log.w(TAG, "wgTurnSetVkLogin failed: ${t.message}")
+        }
+    }
+
+    /**
+     * Проводит подтверждённую сессию в Go-стор. Пустой cookie игнорируется;
+     * сбой синка не всплывает — вход уже подтверждён,cookie дойдёт и через
+     * возврат из requestVkLogin. Независим от будущего (future) слушателя:
+     * работает и когда слушатель уже отвалился по дедлайну.
+     */
+    fun deliver(cookie: String, account: String = ""): Boolean {
+        if (cookie.isEmpty()) return false
+        try {
+            pushToGo(cookie, account)
+        } catch (_: Throwable) {
+            // Платформенный синк сам логирует; здесь вход подтверждён.
+        }
+        return true
+    }
+}
+
 class VkLoginActivity : AppCompatActivity() {
 
     private var previousNetwork: Network? = null
@@ -113,6 +148,11 @@ class VkLoginActivity : AppCompatActivity() {
 
     private fun complete(cookie: String) {
         completed = true
+        // TZ93.1 follow-up: сессия уходит в Go-стор ПРЯМО СЕЙЧАС, а не только
+        // через возврат из requestVkLogin — если пользователь входил дольше
+        // дедлайна слушателя (280 с), ждущий Go-тред уже отвалился, но cookie
+        // всё равно сохранится в vk_login.json (мёртвый future его не теряет).
+        VkLoginSessionSink.deliver(cookie)
         pendingResult?.complete(cookie)
         finish()
     }
