@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.9.3] - 2026-12-08
 
 ### Исправлено
 
@@ -33,6 +33,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   tickPeriod/pingIdle/pingIdleDim/wakeGap), свои комментарии; числа
   (1 с тик, 5 с / 20 с интервалы, порог 5 с) — факты протокола и
   сохранены. Поведение и тесты (7 liveness) — без изменений.
+
+- Счётчики тестов релиза: vkauth 17, риг Go (dispatch/liveness/
+  transport) 19, JVM 8 (5 сессия-синк + 3 roundtrip-сериализации
+  настроек); go vet чист. Живой стенд 1.9.3: исключение приложения
+  и снятие исключения при поднятом туннеле — 0% потерь (RTT 83/82
+  мс), сессия VK сохраняется при install -r, wrapKey в конфиге
+  после обоих сейвов, 4 DTLS-стрима SUCCESS.
 
 ## [1.9.2] - 2026-12-08
 
