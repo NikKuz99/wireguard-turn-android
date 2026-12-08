@@ -25,6 +25,7 @@ extern void wgSaveDnsCacheNow();
 extern char *wgTurnProgressState(void);
 extern char *wgDiagnosticsRun(char *req_json);
 extern void wgTurnSetVkLogin(char *cookie, char *account);
+extern void wgTurnSetLowPower(int on);
 extern void wgTurnSetVkLoginPath(char *path);
 extern char *wgTurnVkLoginState(void);
 
@@ -725,3 +726,10 @@ JNIEXPORT jstring JNICALL Java_com_wireguard_android_backend_TurnBackend_wgTurnP
 	free(state);
 	return result;
 }
+
+JNIEXPORT void JNICALL
+Java_com_wireguard_android_backend_TurnBackend_wgTurnSetLowPower(JNIEnv *env, jclass c, jboolean on)
+{
+	wgTurnSetLowPower(on ? 1 : 0);
+}
+
