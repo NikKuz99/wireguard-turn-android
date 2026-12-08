@@ -23,7 +23,7 @@ import (
 //
 // Экран выключен (low-power): интервал длиннее — радио спит, трафик
 // экономим. Выход из заморозки (Doze/сон устройства — провал монотонных
-// часов между тиками > livenessFreezeGap): сразу keepalive на все стримы —
+// часов между тиками > wakeGap): сразу служебный кадр на все стримы —
 // пережить NAT-таймауты и быстро перепроверить путь.
 //
 // Отличие от MRTT: наш сервер не отвечает на keepalive (протокола pong нет),
@@ -33,22 +33,24 @@ import (
 // handshake-watchdog UI. Keepalive — про живость пути, не про детект.
 
 const (
-	// livenessTick — период проверки планировщика.
-	livenessTick = time.Second
+	// tickPeriod — как часто планировщик просыпается и пересматривает
+	// расписание пингов.
+	tickPeriod = time.Second
 
-	// keepaliveInterval — экран включён.
-	keepaliveInterval = 5 * time.Second
-	// keepaliveIntervalLow — экран выключен (Doze, радио спит).
-	keepaliveIntervalLow = 20 * time.Second
+	// pingIdle — целевой шаг пингов при активном экране.
+	pingIdle = 5 * time.Second
+	// pingIdleDim — шаг пингов при погашенном экране: радио в Doze, трафик
+	// дороже, стримы реже, но живые.
+	pingIdleDim = 20 * time.Second
 
-	// livenessFreezeGap — провал между тиками больше этого = процесс был
-	// заморожен (Doze/сон) — сразу keepalive, тишину заморозки не считаем.
-	livenessFreezeGap = 5 * time.Second
+	// wakeGap — порог «часы слишком долго не тикали»: превышение значит
+	// спячку процесса, и тишину этого провала нельзя принимать за мёртвый путь.
+	wakeGap = 5 * time.Second
 
-	// keepalivePayloadMin/Max — размер полезной нагрузки keepalive-кадра
-	// (Б). В wrap-режиме на проводе это ~41–56 Б — мелкий OPUS-кадр.
-	keepalivePayloadMin = 1
-	keepalivePayloadMax = 16
+	// Размер полезной нагрузки служебного кадра (Б). В wrap-режиме на проводе
+	// это ~41–56 Б — мелкий OPUS-кадр.
+	pingPayloadFloor = 1
+	pingPayloadCeil  = 16
 )
 
 // livenessLowPower — экран выключен (сигнал из Kotlin, wgTurnSetLowPower).
@@ -62,86 +64,91 @@ func livenessSetLowPower(on bool) {
 	}
 }
 
-// livenessPlanner — планировщик keepalive (чистая логика, отдельно от сети:
-// все переходы проверяются юнит-тестами).
-type livenessPlanner struct {
-	nextKeepalive time.Time
-	lastTick      time.Time
-	wasLow        bool
+// pingScheduler — когда слать следующий служебный кадр стримам. Чистая
+// арифметика времени без сети; юнит-тесты проверяют каждое решение.
+//
+// Идея: расписание строится от «сейчас», а не от прошлой отправки. Три
+// источника событий: (а) спячка процесса — стеновые часы ушли далеко
+// вперёд между тиками; (б) экран зажёгся — радио просыпается; (в) просто
+// истёк текущий шаг. События (а)/(б) требуют внеочередного кадра.
+type pingScheduler struct {
+	due    time.Time // крайний срок следующего служебного кадра
+	anchor time.Time // тик, от которого меряем спячку
+	dimmed bool      // предыдущее состояние экрана
 }
 
-func newLivenessPlanner(now time.Time) *livenessPlanner {
-	return &livenessPlanner{
-		nextKeepalive: now.Add(keepaliveInterval),
-		lastTick:      now,
-	}
+func newPingScheduler(now time.Time) *pingScheduler {
+	return &pingScheduler{due: now.Add(pingIdle), anchor: now}
 }
 
-// livenessStep — решение одного тика.
-type livenessStep struct {
-	sendKeepalive bool // разослать keepalive на все готовые стримы
-	woke          bool // пробуждение из заморозки/включение экрана
+// pingTick — решение по итогам одного пробуждения планировщика. Аргумент
+// wall — настенное время: при сне устройства оно продолжает идти, и разница
+// между соседними пробуждениями выдаёт глубину спячки.
+type pingTick struct {
+	ping bool // отправить служебный кадр на все готовые стримы
+	gap  bool // «проснулись» (спячка кончилась / экран зажёгся)
 }
 
-// step — один тик планировщика. now — настенное время: оно идёт и во время
-// сна устройства, поэтому провал между тиками виден и при заморозке.
-func (p *livenessPlanner) step(now time.Time, lowPower bool) livenessStep {
-	var st livenessStep
+func (s *pingScheduler) pingTick(wall time.Time, dim bool) pingTick {
+	var d pingTick
 
-	froze := now.Sub(p.lastTick) > livenessFreezeGap
-	screenOn := p.wasLow && !lowPower
-	p.lastTick = now
+	// Разница с прошлым пробуждением больше wakeGap — процесс спал.
+	// Отдельно: экран зажёгся, пока радио было выключено.
+	sleepLift := wall.Sub(s.anchor) > wakeGap
+	litUp := s.dimmed && !dim
+	s.anchor = wall // меряем спячку всегда от текущего пробуждения
 
-	if froze || screenOn {
-		// Пока процесс стоял или радио спало, ответы прийти не могли —
-		// это не мёртвый путь. Проверяем немедленно и не считаем тишину
-		// заморозки простоем.
-		st.sendKeepalive = true
-		st.woke = true
-		p.nextKeepalive = now.Add(intervalFor(lowPower))
-		p.wasLow = lowPower
-		return st
+	// Любой из поводов — прямой сигнал «жив ли путь»: и NAT-маппинг, и
+	// TURN-разрешения могли протухнуть за спячку; тишина того периода не
+	// была честным простоем.
+	if sleepLift || litUp {
+		d.ping = true
+		d.gap = true
+		s.due = wall.Add(pingStep(dim))
+		s.dimmed = dim
+		return d
 	}
 
-	interval := intervalFor(lowPower)
-	if p.wasLow != lowPower {
-		// Переход экрана без заморозки — пересчитать расписание.
-		p.nextKeepalive = now.Add(interval)
+	if s.dimmed != dim {
+		// Экран переключился без спячки — сдвигаем крайний срок под новый
+		// шаг, не дожидаясь сгорания старого.
+		s.due = wall.Add(pingStep(dim))
 	}
-	p.wasLow = lowPower
+	s.dimmed = dim
 
-	if !now.Before(p.nextKeepalive) {
-		st.sendKeepalive = true
-		p.nextKeepalive = now.Add(interval)
+	if !wall.Before(s.due) {
+		d.ping = true
+		s.due = wall.Add(pingStep(dim))
 	}
-	return st
+	return d
 }
 
-func intervalFor(lowPower bool) time.Duration {
-	if lowPower {
-		return keepaliveIntervalLow
+// pingStep — текущий интервал между служебными кадрами.
+func pingStep(dim bool) time.Duration {
+	if dim {
+		return pingIdleDim
 	}
-	return keepaliveInterval
+	return pingIdle
 }
 
-// keepalivePayload заполняет кадр keepalive (dst уже нужного размера) и
+// pingPayload заполняет служебный кадр (dst уже нужного размера) и
 // возвращает число байт. Размер меняется от кадра к кадру (25–44 Б духом:
 // постоянный размер сам по себе — сигнатура), содержимое — нули (снаружи
 // всё равно AEAD-шифротекст wrap-слоя или DTLS).
-func keepalivePayload(dst []byte, now time.Time) int {
+func pingPayload(dst []byte, now time.Time) int {
 	n := len(dst)
-	if n > keepalivePayloadMax {
-		n = keepalivePayloadMax
+	if n > pingPayloadCeil {
+		n = pingPayloadCeil
 	}
-	if n < keepalivePayloadMin {
-		n = keepalivePayloadMin
+	if n < pingPayloadFloor {
+		n = pingPayloadFloor
 	}
 	if cap(dst) < n {
 		return 0
 	}
 	// Псевдослучайный размер 1..n по времени кадра (детерминированно —
 	// для тестов предсказуемо).
-	size := keepalivePayloadMin + int(now.UnixNano()/int64(time.Millisecond))%(n-keepalivePayloadMin+1)
+	size := pingPayloadFloor + int(now.UnixNano()/int64(time.Millisecond))%(n-pingPayloadFloor+1)
 	for i := 0; i < size; i++ {
 		dst[i] = 0
 	}

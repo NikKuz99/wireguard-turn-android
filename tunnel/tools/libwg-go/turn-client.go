@@ -994,19 +994,19 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	// мелкие кадры на каждом релее выглядят как активный звонок. Выход из
 	// заморозки (Doze/сон, провал монотонных часов) — немедленный keepalive.
 	go func() {
-		planner := newLivenessPlanner(time.Now())
-		ticker := time.NewTicker(livenessTick)
+		planner := newPingScheduler(time.Now())
+		ticker := time.NewTicker(tickPeriod)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case now := <-ticker.C:
-				st := planner.step(now, livenessLowPower.Load())
-				if !st.sendKeepalive {
+				st := planner.pingTick(now, livenessLowPower.Load())
+				if !st.ping {
 					continue
 				}
-				if st.woke {
+				if st.gap {
 					turnLog("[LIVENESS] пробуждение (Doze/экран) — keepalive на все стримы")
 				}
 				for _, s := range streams {
@@ -1015,7 +1015,7 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 					}
 					// Буфер из пула (полный cap) — TX-горутина вернёт его в пул.
 					kb := packetPool.Get().([]byte)[:iPacketBuffMaxSize]
-					n := keepalivePayload(kb, now)
+					n := pingPayload(kb, now)
 					select {
 					case s.prio <- kb[:n]:
 					default:
