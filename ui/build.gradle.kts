@@ -24,6 +24,11 @@ android {
         minSdk = 24
         targetSdk = 36
         versionCode = providers.gradleProperty("wireguardVersionCode").get().toInt()
+        // TZ98: монотонность versionCode поверх всей истории (макс. исторический 1930);
+        // guard роняет сборку, если новый код не выше — защита от downgrade-релизов.
+        require(providers.gradleProperty("wireguardVersionCode").get().toInt() > 1930) {
+            "versionCode must be > 1930 (исторический максимум 1.9.3; см. CHANGELOG 1.9.4)"
+        }
         versionName = providers.gradleProperty("wireguardVersionName").get()
         buildConfigField("int", "MIN_SDK_VERSION", minSdk.toString())
         ndk {

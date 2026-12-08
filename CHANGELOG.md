@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Добавлено
+
+- Защита от повторения инцидента обновлений (задача TZ98): обновление
+  поверх версий ≤1.7.0 падало с INSTALL_FAILED_UPDATE_INCOMPATIBLE —
+  те релизы были подписаны debug-ключом, а с 1.9.0 используется релизный
+  (CN=wg-turn). Теперь в сборке стоит guard монотонности versionCode
+  (> 1930), а в документе обновления описан миграционный путь: старые
+  установки ставят 1.9.4 только после uninstall (данные конфига
+  экспортируются в .zip через редактор и импортируются обратно).
+
 ## [1.9.3] - 2026-12-08
 
 ### Исправлено
