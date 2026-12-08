@@ -48,6 +48,7 @@ class TurnSettingsStore(private val context: Context) {
                     peerType = json.optString("peerType", peerTypeDefault),
                     streamsPerCred = json.optInt("streamsPerCred", 4),
                     endpointIp = json.optString("endpointIp", ""),
+                    wrapKey = json.optString("wrapKey", ""),
                 )
                 settings
             }
@@ -79,6 +80,7 @@ class TurnSettingsStore(private val context: Context) {
             .put("peerType", settings.peerType)
             .put("streamsPerCred", settings.streamsPerCred)
             .put("endpointIp", settings.endpointIp)
+            .put("wrapKey", settings.wrapKey)
 
         file.parentFile?.mkdirs()
         FileOutputStream(file, false).use { stream ->

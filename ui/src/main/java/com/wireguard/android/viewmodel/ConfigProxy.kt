@@ -38,7 +38,33 @@ class ConfigProxy : Parcelable {
             peers.add(proxy)
             proxy.bind(this)
         }
-        turn = TurnSettingsProxy(turnSettings)
+        // TZ97: при загрузке в редактор терялись поля, которых нет в UI
+        // (wrapKey до 1.9.3 вообще не сохранялся в TurnSettingsStore, endpointIp
+        // не показывается в редакторе). Сохранённый turnSettings из store/кэша
+        // может прийти без них, а extraLines пира (аннотации #@wgt:WrapKey и
+        // #@wgt:EndpointIP из .conf на диске) теряются при resolve().
+        // Мёрдж: недостающие поля добираем из аннотаций .conf.
+        val fromConf = com.wireguard.android.turn.TurnConfigProcessor.extractTurnSettings(other)
+        turn = TurnSettingsProxy(turnSettings?.let { ts ->
+            if (fromConf != null) {
+                com.wireguard.android.turn.TurnSettings(
+                    enabled = ts.enabled,
+                    peer = ts.peer,
+                    vkLink = ts.vkLink,
+                    mode = ts.mode,
+                    streams = ts.streams,
+                    useUdp = ts.useUdp,
+                    localPort = ts.localPort,
+                    turnIp = ts.turnIp,
+                    turnPort = ts.turnPort,
+                    peerType = ts.peerType,
+                    streamsPerCred = ts.streamsPerCred,
+                    watchdogTimeout = ts.watchdogTimeout,
+                    wrapKey = ts.wrapKey.ifBlank { fromConf.wrapKey },
+                    endpointIp = ts.endpointIp.ifBlank { fromConf.endpointIp },
+                )
+            } else ts
+        } ?: fromConf)
     }
 
     constructor(other: Config) : this(other, null)

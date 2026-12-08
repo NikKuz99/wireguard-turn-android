@@ -349,12 +349,10 @@ class TurnProxyManager(private val context: Context) {
                 val networkType = getNetworkTypeString(lastKnownNetwork)
                 Log.d(TAG, "Starting TURN proxy for $tunnelName with network: $lastKnownNetwork (type=$networkType, handle=$networkHandle)")
 
-                // Wrap key must be set in tunnel config (Advanced section)
-                // If empty — proxy_v1 mode will not use SRTP-mimicry wrap (slower but functional)
-                val wrapKey = settings.wrapKey.ifBlank {
-                    Log.w(TAG, "Wrap key is empty — using default wrap key (server requires wrap mode)")
-                    "e979270b5240918e9f3764b0daf9bd825f6d95185481926407435665b37e53ca"
-                }
+                // TZ97: wrap key must survive UI saves (persisted in TurnSettingsStore since 1.9.3).
+                // Silent fallback to a default key masked WrapKey loss: with a wrong key, AEAD wrap
+                // silently broke the DTLS handshake ("no TURN stream became ready").
+                val wrapKey = settings.wrapKey.trim()
                 val ret = TurnBackend.wgTurnProxyStart(
                     settings.peer, settings.vkLink, settings.mode, settings.streams,
                     if (settings.useUdp) 1 else 0,
