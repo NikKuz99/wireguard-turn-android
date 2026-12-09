@@ -13,7 +13,7 @@ data class TurnSettings(
     val enabled: Boolean = false,
     val peer: String = "",
     val vkLink: String = "",
-    val mode: String = "vk_link",
+    val mode: String = "wb",
     val streams: Int = 4,
     val useUdp: Boolean = false,
     val localPort: Int = 9000,
@@ -32,7 +32,6 @@ data class TurnSettings(
             "#@wgt:EnableTURN = $enabled",
             "#@wgt:UseUDP = $useUdp",
             "#@wgt:IPPort = $peer",
-            "#@wgt:VKLink = $vkLink",
             "#@wgt:Mode = $mode",
             "#@wgt:StreamNum = $streams",
             "#@wgt:LocalPort = $localPort",
@@ -52,7 +51,7 @@ data class TurnSettings(
             var enabled = false
             var peer = ""
             var vkLink = ""
-            var mode = "vk_link"
+            var mode = "wb"
             var streams = 4
             var useUdp = false
             var localPort = 9000
@@ -78,7 +77,6 @@ data class TurnSettings(
                     "enableturn" -> enabled = value.toBoolean()
                     "useudp" -> useUdp = value.toBoolean()
                     "ipport" -> peer = value
-                    "vklink" -> vkLink = value
                     "mode" -> mode = value
                     "streamnum" -> streams = value.toIntOrNull() ?: 4
                     "localport" -> localPort = value.toIntOrNull() ?: 9000
@@ -109,9 +107,6 @@ data class TurnSettings(
             if (!settings.enabled) return settings
 
             require(settings.peer.isNotBlank()) { "TURN peer is empty" }
-            if (settings.mode != "wb") {
-                require(settings.vkLink.isNotBlank()) { "VK link is empty" }
-            }
             require(settings.streams in 1..16) { "Streams must be between 1 and 16" }
             require(settings.localPort in 1..65535) { "Local port must be between 1 and 65535" }
             require(settings.peerType in listOf("proxy_v1", "wireguard")) { "Invalid peer type: ${settings.peerType}" }

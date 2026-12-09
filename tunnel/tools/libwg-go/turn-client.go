@@ -274,9 +274,9 @@ func (s *stream) run(link string, peer *net.UDPAddr, udp bool, okchan chan<- str
 		}()
 
 		if err != nil && s.ctx.Err() == nil {
-			// Задача 98d: терминальные ошибки не ретраятся — VK 9005 закрыл
-			// анонимный вход (нужна свежая ссылка, повторы лишь плодят запросы),
-			// отмена запуска тоже не повод для нового фетча.
+			// Задача 98d (обновлено TZ105): терминальные ошибки не ретраятся —
+			// VK 9005 закрыл анонимный вход глобально (повторы лишь плодят
+			// запросы), отмена запуска тоже не повод для нового фетча.
 			if isVkAuthDisabledError(err) {
 				turnLog("[STREAM %d] Terminal VK auth error 9005 — stopping stream retries", s.id)
 				return
@@ -728,7 +728,6 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 	}
 
 	peerAddr := C.GoString(peerAddrC)
-	vklink := C.GoString(vklinkC)
 	mode := C.GoString(modeC)
 	listenAddr := C.GoString(listenAddrC)
 	turnIp := C.GoString(turnIpC)
@@ -802,7 +801,7 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 		fatalAuthOnce.Do(func() {
 			close(fatalAuth)
 			turnLog("[PROXY] FATAL: VK disabled anonymous access to this call (error 9005) — stopping session, no retry")
-			reportProgress(ProgressError, "VK закрыл анонимный вход в этот звонок (нужна свежая ссылка звонка или вход в VK)")
+			reportProgress(ProgressError, "VK закрыл анонимный вход в звонки — войдите в VK в настройках приложения (TZ105)")
 		})
 	}
 
@@ -816,15 +815,11 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 			return u, p, a, err
 		}
 	} else {
-		turnLog("[PROXY] Using VK Link credential mode")
-		parts := strings.Split(vklink, "join/")
-		link := parts[len(parts)-1]
-		if idx := strings.IndexAny(link, "/?#"); idx != -1 { link = link[:idx] }
-		// TZ93.1 (creds-swap): при входе VK креды выдаёт авторизованная
-		// цепочка (vk_auth_bridge.go → vkauth: web_token → … → calls.start
-		// → joinConversationByLink, звонок создаёт сам клиент); без входа —
-		// прежняя анонимная цепочка по ссылке из конфига (терминальная
-		// 9005 остаётся фолбэком, как в 98d).
+		// TZ105: анонимный VK-режим (vk_link) мёртв глобально (9005 на всех
+		// сетях, TZ98d). Креды выдаёт только авторизованная цепочка
+		// (fetchVkCredsWithLogin); вызов без входа закончится 9005 —
+		// так же, как при свежей ссылке: подсказка «войдите в VK».
+		turnLog("[PROXY] Using VK Link credential mode (authorized-only, TZ105)")
 		globalGetCreds = func(ctx context.Context, lk string, streamID int) (string, string, string, error) {
 			u, p, a, err := getCredsCached(ctx, lk, streamID, fetchVkCredsWithLogin)
 			noteCredsReady(err)
@@ -872,14 +867,13 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 		}
 	}
 
-	// Determine link for VK mode (for WB mode, link is just "wb")
+	// TZ105: link больше не разбирается из ссылки звонка — анонимный вход
+	// в звонок закрыт (9005); авторизованная цепочка создаёт звонок сама.
 	var link string
 	if mode == "wb" {
 		link = "wb"
 	} else {
-		parts := strings.Split(vklink, "join/")
-		link = parts[len(parts)-1]
-		if idx := strings.IndexAny(link, "/?#"); idx != -1 { link = link[:idx] }
+		link = "wb"
 	}
 
 	lc, err := net.ListenPacket("udp", listenAddr)
@@ -1043,9 +1037,9 @@ func wgTurnProxyStart(peerAddrC *C.char, vklinkC *C.char, modeC *C.char, n C.int
 			reportProgress(ProgressReady, "туннель поднимается")
 			return 0
 		case <-fatalAuth:
-			// Задача 98d: VK закрыл анонимный вход (9005). Отменяем все стримы
-			// и фетчи; -17 в Kotlin не ретраится — карточка объясняет, что
-			// нужна свежая ссылка звонка или вход в VK.
+			// Задача 98d (обновлено TZ105): VK закрыл анонимный вход (9005)
+			// глобально. Отменяем все стримы и фетчи; -17 в Kotlin не
+			// ретраится — карточка подсказывает войти в VK.
 			cancel()
 			turnLog("[PROXY] Terminal VK auth error 9005 — aborting startup (in %s)", time.Since(startTs).Round(time.Millisecond))
 			return startErrVkAuthDisabled

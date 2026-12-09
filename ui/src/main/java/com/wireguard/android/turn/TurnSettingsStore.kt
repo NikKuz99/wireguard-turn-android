@@ -38,8 +38,7 @@ class TurnSettingsStore(private val context: Context) {
                 val settings = TurnSettings(
                     enabled = json.optBoolean("enabled", false),
                     peer = json.optString("peer", ""),
-                    vkLink = json.optString("vkLink", ""),
-                    mode = json.optString("mode", "vk_link"),
+                    mode = json.optString("mode", "wb"),
                     streams = json.optInt("streams", 4),
                     useUdp = json.optBoolean("useUdp", false),
                     localPort = json.optInt("localPort", 9000),
@@ -70,7 +69,6 @@ class TurnSettingsStore(private val context: Context) {
         val json = JSONObject()
             .put("enabled", settings.enabled)
             .put("peer", settings.peer)
-            .put("vkLink", settings.vkLink)
             .put("mode", settings.mode)
             .put("streams", settings.streams)
             .put("useUdp", settings.useUdp)

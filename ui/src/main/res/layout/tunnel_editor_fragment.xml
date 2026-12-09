@@ -386,29 +386,6 @@
                                 android:enabled="@{config.turn.enabled}" />
                         </com.google.android.material.textfield.TextInputLayout>
 
-                        <com.google.android.material.textfield.TextInputLayout
-                            android:id="@+id/turn_vk_link_layout"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_margin="4dp"
-                            android:hint="@string/turn_vk_link"
-                            android:enabled="@{config.turn.enabled}"
-                            android:visibility="@{config.turn.mode.equals(`vk_link`) ? android.view.View.VISIBLE : android.view.View.GONE}"
-                            app:expandedHintEnabled="false"
-                            app:layout_constraintStart_toStartOf="parent"
-                            app:layout_constraintTop_toBottomOf="@id/turn_mode_layout"
-                            app:layout_constraintEnd_toEndOf="parent">
-
-                            <com.google.android.material.textfield.TextInputEditText
-                                android:id="@+id/turn_vk_link_text"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:enabled="@{config.turn.enabled}"
-                                android:imeOptions="actionNext"
-                                android:inputType="textNoSuggestions|textVisiblePassword"
-                                android:hint="@string/turn_vk_link_hint"
-                                android:text="@={config.turn.vkLink}" />
-                        </com.google.android.material.textfield.TextInputLayout>
 
                         <com.google.android.material.textfield.TextInputLayout
                             android:id="@+id/turn_streams_layout"
@@ -419,7 +396,7 @@
                             android:enabled="@{config.turn.enabled}"
                             app:expandedHintEnabled="false"
                             app:layout_constraintStart_toStartOf="parent"
-                            app:layout_constraintTop_toBottomOf="@id/turn_vk_link_layout"
+                            app:layout_constraintTop_toBottomOf="@id/turn_mode_layout"
                             app:layout_constraintEnd_toStartOf="@id/turn_udp_switch"
                             app:layout_constraintHorizontal_weight="0.5">
 
@@ -444,7 +421,7 @@
                             android:text="@string/turn_use_udp"
                             app:layout_constraintEnd_toEndOf="parent"
                             app:layout_constraintStart_toEndOf="@id/turn_streams_layout"
-                            app:layout_constraintTop_toBottomOf="@id/turn_vk_link_layout" />
+                            app:layout_constraintTop_toBottomOf="@id/turn_mode_layout" />
 
                         <!-- ===== Advanced Settings Section ===== -->
                         <com.google.android.material.button.MaterialButton

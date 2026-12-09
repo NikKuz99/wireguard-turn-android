@@ -35,7 +35,7 @@ class TurnSettingsProxy : BaseObservable, Parcelable {
         }
 
     @get:Bindable
-    var mode: String = "vk_link"
+    var mode: String = "wb"
         set(value) {
             field = value
             notifyPropertyChanged(BR.mode)
@@ -120,7 +120,7 @@ class TurnSettingsProxy : BaseObservable, Parcelable {
         enabled = parcel.readInt() != 0
         peer = parcel.readString() ?: ""
         vkLink = parcel.readString() ?: ""
-        mode = parcel.readString() ?: "vk_link"
+        mode = parcel.readString() ?: "wb"
         streams = parcel.readString() ?: ""
         useUdp = parcel.readInt() != 0
         localPort = parcel.readString() ?: ""
@@ -210,15 +210,11 @@ class TurnSettingsProxy : BaseObservable, Parcelable {
             if (!peer.contains(':')) {
                 throw BadConfigException(BadConfigException.Section.PEER, BadConfigException.Location.ENDPOINT, BadConfigException.Reason.INVALID_VALUE, peer)
             }
-            if (mode != "wb" && vkLink.isBlank()) {
-                throw BadConfigException(BadConfigException.Section.INTERFACE, BadConfigException.Location.TOP_LEVEL, BadConfigException.Reason.MISSING_ATTRIBUTE, vkLink)
-            }
         }
 
         val settings = TurnSettings(
             enabled = enabled,
             peer = peer.trim(),
-            vkLink = vkLink.trim(),
             mode = mode,
             streams = parsedStreams,
             useUdp = useUdp,

@@ -56,8 +56,8 @@ class TunnelEditorFragment : BaseFragment(), MenuProvider {
 
     private fun updateTurnModeSpinner() {
         binding?.apply {
-            val currentMode = config?.turn?.mode ?: "vk_link"
-            val modeText = if (currentMode == "wb") getString(R.string.turn_mode_wb) else getString(R.string.turn_mode_vk_link)
+            val currentMode = config?.turn?.mode ?: "wb"
+            val modeText = getString(R.string.turn_mode_wb)
             if (turnModeSpinner.text.toString() != modeText) {
                 turnModeSpinner.setText(modeText, false)
             }
@@ -135,11 +135,8 @@ class TunnelEditorFragment : BaseFragment(), MenuProvider {
             )
             turnPeerTypeSpinner.setAdapter(turnPeerTypeAdapter)
 
-            val currentMode = config?.turn?.mode ?: "vk_link"
-            val modeIndex = when (currentMode) {
-                "wb" -> 1
-                else -> 0
-            }
+            val currentMode = config?.turn?.mode ?: "wb"
+            val modeIndex = 0
             if (turnModeSpinner.text.isNotEmpty()) {
                 val currentText = turnModeSpinner.text.toString()
                 val existingIndex = turnModeAdapter.getPosition(currentText)
@@ -151,7 +148,7 @@ class TunnelEditorFragment : BaseFragment(), MenuProvider {
             }
 
             turnModeSpinner.setOnItemClickListener { _, _, position, _ ->
-                config?.turn?.mode = if (position == 1) "wb" else "vk_link"
+                if (position == 0) config?.turn?.mode = "wb"
             }
 
             val currentPeerType = config?.turn?.peerType ?: "proxy_v1"

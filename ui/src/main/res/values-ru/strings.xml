@@ -279,7 +279,6 @@
     <string name="turn_title">TURN</string>
     <string name="turn_enable">Включить TURN-прокси</string>
     <string name="turn_mode">Режим</string>
-    <string name="turn_mode_vk_link">VK Link</string>
     <string name="turn_mode_wb">Warp Backend</string>
     <string name="turn_peer">Пир</string>
     <string name="turn_peer_type">Тип пира</string>
@@ -289,8 +288,6 @@
     <string name="turn_peer_address">Адрес пира</string>
     <string name="turn_peer_hint">user@server:port или server:port</string>
     <string name="turn_server_mode">TURN-сервер</string>
-    <string name="turn_vk_link">VK-ссылка</string>
-    <string name="turn_vk_link_hint">https://vk.com/call/join/...</string>
     <string name="turn_streams">Количество потоков</string>
     <string name="turn_streams_hint">1-4 (больше = быстрее, но больше риск блока)</string>
     <string name="turn_streams_per_cred">Потоков на credentials</string>
