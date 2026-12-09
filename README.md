@@ -11,8 +11,8 @@ AEAD-обфускацией под RTP-трафик (SRTP-mimicry wrap). Фор�
 > может нарушать условия сервиса VK. Авторы не отвечают за последствия
 > нецелевого использования. См. [раздел об ограничениях](#известные-ограничения).
 
-Текущий релиз: **[1.9.3](https://github.com/NikKuz99/wireguard-turn-android/releases/tag/v1.9.3)**
-(versionCode 1930, 2026-12-08). Все релизы — на странице
+Текущий релиз: **[1.9.4](https://github.com/NikKuz99/wireguard-turn-android/releases/tag/v1.9.4)**
+(versionCode 1940, 2026-12-09). Все релизы — на странице
 [Releases](https://github.com/NikKuz99/wireguard-turn-android/releases)
 (сборки универсальные: armeabi-v7a / arm64-v8a / x86 / x86_64, подписаны
 release-ключом `CN=wg-turn`, minSdk 24 / targetSdk 36).
