@@ -1,60 +1,103 @@
-# CMD WG turn
+# wg-turn
 
-Это форк клиента [WireGuard Android](https://git.zx2c4.com/wireguard-android) с интегрированной поддержкой **VK TURN Proxy** и AEAD-обфускацией трафика (SRTP-mimicry wrap) для обхода ограничений VK TURN-серверов.
+**wg-turn** — Android-клиент туннеля WireGuard поверх TURN: весь трафик
+туннеля инкапсулируется в DTLS/TURN-потоки инфраструктуры VK Calls с
+AEAD-обфускацией под RTP-трафик (SRTP-mimicry wrap). Форк клиента
+[WireGuard Android](https://git.zx2c4.com/wireguard-android), package
+`com.wgturn.android`.
 
-Проект инкапсулирует трафик WireGuard в потоки DTLS/TURN, используя инфраструктуру VK Calls, и применяет дополнительный слой шифрования, имитирующий RTP-пакеты, чтобы избежать троттлинга со стороны VK TURN.
+> **Проект создан в учебных и исследовательских целях.** Использование
+> инфраструктуры VK Calls (TURN-серверов) без разрешения правообладателя
+> может нарушать условия сервиса VK. Авторы не отвечают за последствия
+> нецелевого использования. См. [раздел об ограничениях](#известные-ограничения).
 
-## Важное предупреждение
+Текущий релиз: **[1.9.3](https://github.com/NikKuz99/wireguard-turn-android/releases/tag/v1.9.3)**
+(versionCode 1930, 2026-12-08). Все релизы — на странице
+[Releases](https://github.com/NikKuz99/wireguard-turn-android/releases)
+(сборки универсальные: armeabi-v7a / arm64-v8a / x86 / x86_64, подписаны
+release-ключом `CN=wg-turn`, minSdk 24 / targetSdk 36).
 
-**Данный проект создан исключительно в учебных и исследовательских целях.**
+## Что умеет 1.9.x
 
-Использование инфраструктуры VK Calls (TURN-серверов) без явного разрешения со стороны правообладателя может нарушать Условия использования сервиса и правила платформы VK. Авторы проекта не несут ответственности за любой ущерб или нарушение правил, возникшее в результате использования данного программного обеспечения. Проект демонстрирует техническую возможность интеграции протоколов и не предназначен для нецелевого использования ресурсов сторонних сервисов.
+### Авторизация VK (режим vk_link, с 1.9.2)
 
-## Ключевые особенности
+VK закрыл анонимный вход в звонки (терминальная ошибка VK API **9005**),
+поэтому клиент умеет входить в VK и получать TURN-креды авторизованной
+цепочкой (как MRTT v1.4):
 
-- **Нативная интеграция**: TURN-клиент встроен напрямую в `libwg-go.so` для максимальной производительности и минимального расхода заряда батареи.
-- **Два режима авторизации**:
-  - **VK Link** — получение учётных данных TURN через анонимные токены VK Calls.
-  - **WB** — получение учётных данных TURN через WB Stream API.
-- **SRTP-mimicry wrap (AEAD)**: Опциональная обфускация DTLS-пакетов под вид RTP-трафика (RFC 3550) с AEAD-шифрованием ChaCha20-Poly1305. Обходите контент-фильтр VK TURN, который троттлит не-RTP UDP до ~1 Mbit/s. Замеренное ускорение на эмуляторе — 4.9x (с 1.0 до 4.9 Mbit/s).
-- **Многопоточная балансировка**: Параллельные потоки DTLS с Round-Robin распределением исходящего трафика.
-- **Кастомный DNS-резолвер**: Все HTTP и WebSocket запросы проходят через встроенный резолвер с защитой сокетов через VPN.
-- **Оптимизация MTU**: Автоматическая установка MTU 1280 при использовании TURN.
-- **Автоматический рестарт при смене сети**: Переподключение при переключении WiFi ↔ 4G/5G с debounce-защитой.
-- **WebView-солвер капчи**: Автоматическое прохождение VK-капчи через встроенный WebView (без внешних сервисов).
-- **QR-импорт туннелей**: Поддержка сканирования QR-кодов для импорта `.conf` файлов с расширениями `#@wgt:`.
-- **Удобная настройка**: Параметры TURN хранятся прямо в `.conf` файлах WireGuard в виде специальных комментариев (`#@wgt:`).
+- **Вход через VK ID WebView** — обычный системный WebView на странице VK ID:
+  без перехвата трафика, без SSL-обхода, без инъекций JS. Подтверждение входа —
+  появление сессионной cookie `remixsid`; сессия хранится только в приватном
+  каталоге приложения (0600) и переживает перезапуск.
+- Авторизованная цепочка: `web_token → calls.getSettings →
+  messages.getCallToken → auth.anonymLogin → calls.start →
+  vchat.joinConversationByLink`.
+- `web_token` кэшируется на 12 часов, перевыпускается при VK API error 5.
+  Вход дольше 280 с не теряет сессию: cookie сохраняется сразу при входе.
+- **Фолбэк**: если сессии нет (и вход не выполнен), анонимная цепочка по
+  `#@wgt:VKLink` из конфига остаётся фолбэком; при терминальной 9005 клиент
+  показывает экран входа.
 
-## Режимы PeerType
+### Техники доставки MRTT в транспорте (с 1.9.2)
 
-В UI доступны два режима:
+- **Адаптивная чанковая раздача по стримам** — вместо чистого round-robin:
+  чанки 32/16/8/4/1 пакетов по размеру; пауза >100 мс или удержание чанка
+  >500 мс — новый чанк на следующем стриме.
+- **Приоритетный канал** — мелкие пакеты (≤160 Б: ACK/keepalive) идут в обход
+  объёмным чанкам, чтобы не застревать за ними на медленном релее.
+- **Keepalive + Doze-liveness** — keepalive стримов 5 с (20 с при выключенном
+  экране); провал монотонных часов (сон/заморозка) — немедленный keepalive на
+  все стримы. Кадры 1–16 Б полезной нагрузки (в wrap-режиме на проводе ~41–56 Б
+  — мелкий OPUS-кадр) держат NAT и TURN-разрешения живыми и выглядят как
+  активный звонок.
+- **TURN-over-TCP фолбэк** — после 3 транспортных сбоев подряд (dial /
+  allocate / DTLS-хендшейк) на UDP стрим переходит на TURN-over-TCP
+  (однонаправленно; ручной выбор TCP в настройках не переключается обратно).
 
-- **Proxy v1** (по умолчанию) — DTLS-хендшейк без session-handshake. Совместим с эталонным сервером [cacggghp/vk-turn-proxy](https://github.com/cacggghp/vk-turn-proxy) и форком [NikKuz99/vk-turn-proxy](https://github.com/NikKuz99/vk-turn-proxy). **Рекомендуется для большинства пользователей.**
-- **WireGuard** — без DTLS, прямой UDP relay. Только для отладки или прямого подключения без обфускации.
+### Остальное
 
-> **Proxy v2** скрыт из UI (см. `info/ANALYSIS_v1_vs_v2.md`). Режим несовместим с эталонным сервером: отправляет 17-байтный session-handshake, который сервер трактует как WG-данные. Существующие конфиги с `#@wgt:PeerType = proxy_v2` автоматически нормализуются в `proxy_v1`.
+- **SRTP-mimicry wrap (AEAD)**: обфускация DTLS-пакетов под RTP-трафик
+  (RFC 3550) с AEAD ChaCha20-Poly1305 — обходит контент-фильтр VK TURN,
+  троттлящий не-RTP UDP.
+- **Экран прогресса подключения** (с 1.9.0): стадии — поиск сервера, вход в
+  VK, капча, релеи, DTLS, туннель; три оформления (Шаги / Радар / Терминал),
+  ошибки человеческим языком.
+- **Многопоточная балансировка**: параллельные DTLS-потоки, MTU 1280,
+  рестарт при смене сети с debounce.
+- **Исключения приложений** (split-tunneling) — переживают сохранение
+  конфига без обрыва туннеля (фикс 1.9.3), сессия VK и wrapKey целы.
+- **QR-импорт туннелей** `.conf` с аннотациями `#@wgt:`.
 
-## Документация
+## Серверная часть
 
-- **[Подробный гайд по генерации .conf файлов](info/CONFIG_GENERATION_GUIDE.md)** — пошаговая инструкция от установки WireGuard на сервере до отдачи готового конфига пользователю (с генерацией ключей, настройкой vk-turn-proxy-server, QR-кодами, troubleshooting).
-- **[Анализ v1 vs v2](info/ANALYSIS_v1_vs_v2.md)** — почему proxy_v2 скрыт из UI.
-- **[Детали интеграции TURN](info/TURN_INTEGRATION_DETAILS.md)** — техническая документация для разработчиков.
-- **[Пример конфигурации](info/config_example.conf)** — шаблон .conf файла со всеми полями.
+Для работы клиента нужен сервер `vk-turn-proxy-server`. Рекомендуется форк
+[NikKuz99/vk-turn-proxy](https://github.com/NikKuz99/vk-turn-proxy)
+(ветка `fix/captcha-tls-auto-solver`): HARICA TLS Root CA, доменные имена в
+`-connect`, Playwright-солвер капчи (опционально), флаги `-wrap` и `-wrap-key`.
+
+Пошаговый гайд — [info/CONFIG_GENERATION_GUIDE.md](info/CONFIG_GENERATION_GUIDE.md).
 
 ## Сборка
 
 ```bash
-# Требуется: Go 1.25+, Android NDK 27+, JDK 21
+# Требуется: Go 1.25+, Android NDK 27+, JDK 17
 git clone --recurse-submodules https://github.com/NikKuz99/wireguard-turn-android
 cd wireguard-turn-android
-./gradlew :ui:assembleDebug
+./gradlew -PbuildTarget=ui :ui:assembleRelease
 ```
 
-APK собирается с поддержкой 4 ABI: `armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64`. Универсальный APK работает на всех устройствах.
+- APK: `ui/build/outputs/apk/release/`, 4 ABI (armeabi-v7a / arm64-v8a /
+  x86 / x86_64).
+- **Подпись**: сборка ищет `/root/keystores/wg-turn-release.jks`; при его
+  отсутствии откатывается на debug-подпись (для локальной разработки это
+  нормально, для релиза — нет; проверяйте `apksigner verify --print-certs`).
+- **Guard versionCode**: сборка падает, если `wireguardVersionCode` ≤ 1930 —
+  защита от downgrade-релизов (инцидент TZ98; см. CHANGELOG).
 
 ## Настройка туннеля
 
-Параметры TURN задаются в секции `[Peer]` конфигурационного файла `.conf`:
+Параметры TURN задаются в `.conf` аннотациями `#@wgt:` в секции `[Peer]`
+(полная таблица полей — [info/config_example.conf](info/config_example.conf)):
 
 ```ini
 [Interface]
@@ -69,73 +112,54 @@ AllowedIPs = 0.0.0.0/0
 Endpoint = <ip-сервера>:51830
 PersistentKeepalive = 25
 
-# [Peer] TURN extensions
 #@wgt:EnableTURN = true
-#@wgt:UseUDP = true
 #@wgt:IPPort = <ip-сервера>:56001
-#@wgt:VKLink = https://vk.com/call/join/<код>
 #@wgt:Mode = vk_link
 #@wgt:PeerType = proxy_v1
 #@wgt:StreamNum = 4
-#@wgt:LocalPort = 9000
-#@wgt:StreamsPerCred = 4
 #@wgt:WrapKey = <64 hex символа>  # 32-байтный ключ AEAD wrap (пусто = wrap отключен)
 ```
 
-### Поля TURN
+Режимы PeerType: **proxy_v1** (DTLS-хендшейк, рекомендуется) и **wireguard**
+(прямой UDP relay, без обфускации). Proxy v2 скрыт из UI (несовместим с
+эталонным сервером; конфиги с `proxy_v2` нормализуются в `proxy_v1`) —
+детали: [info/ANALYSIS_v1_vs_v2.md](info/ANALYSIS_v1_vs_v2.md).
 
-| Поле | Описание | По умолчанию |
-|------|----------|--------------|
-| `EnableTURN` | Включить TURN-проксирование | false |
-| `UseUDP` | Использовать UDP (true) или TCP (false) для TURN | false |
-| `IPPort` | Арес peer-сервера (ip:port или domain:port) | — |
-| `VKLink` | Ссылка на VK-звонок для получения credentials | — |
-| `Mode` | Режим авторизации: `vk_link` или `wb` | `vk_link` |
-| `PeerType` | `proxy_v1` или `wireguard` | `proxy_v1` |
-| `StreamNum` | Количество параллельных TURN-потоков (1-16) | 4 |
-| `LocalPort` | Локальный порт для TURN-клиента | 9000 |
-| `StreamsPerCred` | Потоков на один кэш credentials (1-16) | 4 |
-| `WrapKey` | 32-байтный hex-ключ для SRTP-mimicry AEAD (пусто = отключен) | — |
-| `TurnIP` | Переопределить IP TURN-сервера (опционально) | — |
-| `TurnPort` | Переопределить порт TURN-сервера (опционально) | — |
-| `WatchdogTimeout` | Таймаут неактивности DTLS, сек (0 = отключен, ≥5) | 0 |
+## Известные ограничения
 
-### Wrap key
+- **Обновление с ≤1.7.0 требует переустановки.** Исторические релизы ≤1.7.0
+  были подписаны debug-ключом, релизный ключ `CN=wg-turn` используется только
+  с 1.9.0 — поверх них обновление падает с
+  `INSTALL_FAILED_UPDATE_INCOMPATIBLE` (разные подписи). **Миграционный путь**:
+  экспортировать конфиг (редактор → экспорт `.zip`), удалить старое
+  приложение, установить 1.9.x, импортировать конфиг. В релиз-нотах 1.9.4
+  это будет названо явно.
+- Сессия VK привязана к одному устройству; повторный вход на другом —
+  заново через VK ID WebView (перенос кредов между устройствами пока не
+  реализован; см. план TZ99-QR в ROADMAP).
+- Требуется сервер `vk-turn-proxy-server`; без wrap-ключа туннель работает,
+  но без обфускации под RTP.
 
-Чтобы включить SRTP-mimicry AEAD:
-1. Сгенерируйте 32-байтный hex-ключ (64 символа). Можно командой на сервере:
-   ```bash
-   vk-turn-proxy-server -gen-wrap-key
-   ```
-2. Укажите тот же ключ в `#@wgt:WrapKey` в `.conf` файле и в параметрах сервера (`-wrap -wrap-key <hex>`).
-3. Без wrap ключа в `.conf` файле — wrap отключен, туннель работает в классическом режиме DTLS.
+## Документация
 
-## Серверная часть
-
-Для работы клиента нужен сервер `vk-turn-proxy-server`. Рекомендуется использовать форк [NikKuz99/vk-turn-proxy](https://github.com/NikKuz99/vk-turn-proxy) (ветка `fix/captcha-tls-auto-solver`) — там добавлены:
-- Поддержка HARICA TLS Root CA (VK сменил сертификаты `*.vk.com`)
-- Поддержка доменных имён в `-connect` (не только IP)
-- Playwright-солвер капчи (опционально)
-- Флаги `-wrap` и `-wrap-key` для SRTP-mimicry AEAD
-
-Пример запуска сервера (systemd unit):
-```ini
-ExecStart=/usr/local/bin/vk-turn-proxy-server \
-  -listen 0.0.0.0:56001 \
-  -connect 127.0.0.1:51830 \
-  -wrap \
-  -wrap-key e979270b5240918e9f3764b0daf9bd825f6d95185481926407435665b37e53ca
-```
-
-Где `127.0.0.1:51830` — адрес локального WireGuard-сервера.
+- [CHANGELOG.md](CHANGELOG.md) — история изменений (Keep a Changelog).
+- [info/CONFIG_GENERATION_GUIDE.md](info/CONFIG_GENERATION_GUIDE.md) — гайд
+  по генерации `.conf` от WireGuard-сервера до QR-кода.
+- [info/ANALYSIS_v1_vs_v2.md](info/ANALYSIS_v1_vs_v2.md) — почему proxy_v2
+  скрыт.
+- [info/TURN_INTEGRATION_DETAILS.md](info/TURN_INTEGRATION_DETAILS.md) —
+  детали интеграции TURN для разработчиков.
+- [docs/release_checklist.md](docs/release_checklist.md) — предрелизный
+  чек-лист (шаблон; обязательный гейт актуализации README).
 
 ## Благодарности
 
-Проект построен на базе:
-1. **[Official WireGuard Android](https://git.zx2c4.com/wireguard-android)** — основное VPN-приложение и UI.
-2. **[cacggghp/vk-turn-proxy](https://github.com/cacggghp/vk-turn-proxy)** — автор оригинальной идеи.
-3. **[kiper292/wireguard-turn-android](https://github.com/kiper292/wireguard-turn-android)** — базовый форк с интеграцией TURN.
+1. [Official WireGuard Android](https://git.zx2c4.com/wireguard-android) —
+   основное VPN-приложение и UI.
+2. [cacggghp/vk-turn-proxy](https://github.com/cacggghp/vk-turn-proxy) —
+   автор оригинальной идеи.
+3. [kiper292/wireguard-turn-android](https://github.com/kiper292/wireguard-turn-android) —
+   базовый форк с интеграцией TURN.
 
-## Участие в проекте
-
-При обнаружении технических ошибок, связанных с интеграцией TURN или wrap, пожалуйста, создавайте Issue в этом репозитории.
+При обнаружении технических ошибок, связанных с интеграцией TURN или wrap,
+создавайте Issue в этом репозитории.
