@@ -1,6 +1,6 @@
-# Подробный гайд: генерация `.conf` файлов для CMD WG turn
+# Подробный гайд: генерация `.conf` файлов для wg-turn
 
-Этот документ описывает, **с нуля** сгенерировать рабочий `.conf` файл туннеля для приложения CMD WG turn. Включая: установку WireGuard, генерацию ключей, настройку сервера, настройку приложения, отдачу конфига пользователю.
+Этот документ описывает, **с нуля** сгенерировать рабочий `.conf` файл туннеля для приложения wg-turn. Включая: установку WireGuard, генерацию ключей, настройку сервера, настройку приложения, отдачу конфига пользователю.
 
 ## Содержание
 
@@ -27,7 +27,7 @@
 Полный путь трафика в системе:
 
 ```
-[Телефон с CMD WG turn]
+[Телефон с wg-turn]
         ↓ WireGuard (UDP)
 [Локальный TURN-клиент в приложении]
         ↓ DTLS + SRTP-wrap (UDP)
@@ -339,20 +339,14 @@ sudo wg show
 | Клиентский приватный ключ | `0LfXPEP6hQG5tuihRecN/x7K/7AHzO1WOc8NPvf5R1I=` | Шаг 8 |
 | Клиентский IP | `10.99.0.3/32` | Шаг 9 |
 | IP и порт vk-turn-proxy | `194.87.131.227:56001` | Ваш VPS |
-| VK-ссылка | `https://vk.com/call/join/RqEfzkI9V1sSvwXejxKQr7wpTK_eTY8_RuSXo0J0hKc` | Шаг 10.1 |
 | Wrap-ключ | `e979270b5240918e9f3764b0daf9bd825f6d95185481926407435665b37e53ca` | Шаг 6 |
 
-### 10.1. Получение VK-ссылки
+### 10.1. Вход в VK (единственный ручной шаг)
 
-1. Зайдите в VK (с любого аккаунта) — на сайт или в приложение
-2. Создайте звонок: **Звонки → Создать звонок** (или через диалог с любым контактом → кнопка "Видеозвонок")
-3. Как только звонок создастся — скопируйте URL из адресной строки браузера. Он выглядит так:
-   ```
-   https://vk.com/call/join/RqEfzkI9V1sSvwXejxKQr7wpTK_eTY8_RuSXo0J0hKc
-   ```
-4. **Не выходите из звонка** — пусть он остаётся активным (можно просто свернуть окно)
-
-> ⚠️ VK-ссылка — это не пароль. Любой, у кого она есть, может подключиться к звонку. Не выкладывайте её в публичный доступ.
+Ссылку на звонок получать и вставлять в конфиг **не нужно**: вошедший в VK
+клиент создаёт звонок VK Calls автоматически. От пользователя требуется
+только **вход в свой аккаунт VK** — один раз, при первом включении туннеля
+откроется экран входа VK ID; сессия сохраняется на устройстве.
 
 ### 10.2. Шаблон `.conf` файла
 
@@ -375,8 +369,6 @@ PersistentKeepalive = 25
 #@wgt:EnableTURN = true
 #@wgt:UseUDP = true
 #@wgt:IPPort = 194.87.131.227:56001
-#@wgt:VKLink = https://vk.com/call/join/RqEfzkI9V1sSvwXejxKQr7wpTK_eTY8_RuSXo0J0hKc
-#@wgt:Mode = vk_link
 #@wgt:PeerType = proxy_v1
 #@wgt:StreamNum = 4
 #@wgt:LocalPort = 9000
@@ -393,7 +385,6 @@ PersistentKeepalive = 25
 | `PublicKey` | `server_public.key` из шага 3 |
 | `Endpoint` | `<IP-вашего-VPS>:51830` |
 | `#@wgt:IPPort` | `<IP-вашего-VPS>:56001` |
-| `#@wgt:VKLink` | Ссылка из шага 10.1 |
 | `#@wgt:WrapKey` | Wrap-ключ из шага 6 |
 
 ### 10.4. Автоматическая генерация (опционально)
@@ -403,12 +394,11 @@ PersistentKeepalive = 25
 ```bash
 #!/bin/bash
 # gen-conf.sh — генерация конфига для клиента
-# Использование: ./gen-conf.sh <client_ip> <server_ip> <vk_link>
-# Пример: ./gen-conf.sh 10.99.0.5 194.87.131.227 https://vk.com/call/join/ABC123
+# Использование: ./gen-conf.sh <client_ip> <server_ip>
+# Пример: ./gen-conf.sh 10.99.0.5 194.87.131.227
 
 CLIENT_IP=$1
 SERVER_IP=$2
-VK_LINK=$3
 
 # Константы (заменить на свои)
 SERVER_PUBKEY="AIZfPbbOkupBLPm9fDo8v+PDLy2ljWU9vMJqtXzEY1w="
@@ -440,8 +430,6 @@ PersistentKeepalive = 25
 #@wgt:EnableTURN = true
 #@wgt:UseUDP = true
 #@wgt:IPPort = ${SERVER_IP}:56001
-#@wgt:VKLink = ${VK_LINK}
-#@wgt:Mode = vk_link
 #@wgt:PeerType = proxy_v1
 #@wgt:StreamNum = 4
 #@wgt:LocalPort = 9000
@@ -507,7 +495,7 @@ sudo journalctl -u vk-turn-proxy-server -n 20
 ### 12.1. Через файл
 
 1. Передайте `.conf` файл на телефон (USB, мессенджер, облако)
-2. Откройте приложение CMD WG turn
+2. Откройте приложение wg-turn
 3. Нажмите **"+"** в правом нижнем углу
 4. Выберите **"Импорт из файла"**
 5. Выберите ваш `.conf` файл
@@ -517,7 +505,7 @@ sudo journalctl -u vk-turn-proxy-server -n 20
 ### 12.2. Через QR-код
 
 1. Сгенерируйте QR-код из содержимого `.conf` файла (см. раздел 13)
-2. Откройте приложение CMD WG turn
+2. Откройте приложение wg-turn
 3. Нажмите **"+"** в правом нижнем углу
 4. Выберите **"Сканировать QR-код"**
 5. Наведите камеру на QR-код
@@ -530,7 +518,7 @@ sudo journalctl -u vk-turn-proxy-server -n 20
 3. В секции **Interface**: вставьте `Address`, `PrivateKey`, `MTU`, `DNS`
 4. В секции **Peer**: вставьте `PublicKey`, `Endpoint`, `AllowedIPs`, `PersistentKeepalive`
 5. Включите **TURN**
-6. Заполните все поля `#@wgt:` в UI (IPPort, VKLink, WrapKey, и т.д.)
+6. Заполните все поля `#@wgt:` в UI (IPPort, WrapKey, и т.д.)
 7. Сохраните
 
 ---
@@ -689,8 +677,6 @@ dial tcp 93.186.237.1:443: i/o timeout
 | `EnableTURN` | Включить TURN-проксирование | Да | `false` |
 | `UseUDP` | UDP (true) или TCP (false) для TURN | Рекомендуется true | `false` |
 | `IPPort` | Адрес peer-сервера (ip:port или domain:port) | Да | — |
-| `VKLink` | Ссылка на VK-звонок | Да (для mode=vk_link) | — |
-| `Mode` | Режим: `vk_link` или `wb` | Да | `vk_link` |
 | `PeerType` | `proxy_v1` или `wireguard` | Опционально | `proxy_v1` |
 | `StreamNum` | Количество параллельных TURN-потоков (1-16) | Опционально | `4` |
 | `LocalPort` | Локальный порт TURN-клиента | Опционально | `9000` |
@@ -712,14 +698,12 @@ dial tcp 93.186.237.1:443: i/o timeout
 
 - [ ] Серверный `wg0.conf` содержит `[Peer]` с публичным ключом клиента
 - [ ] `wg syncconf` выполнен — клиент виден в `wg show`
-- [ ] VK-ссылка живая (звонок активен)
 - [ ] В `.conf` клиента:
   - [ ] Приватный ключ клиента совпадает с публичным на сервере
   - [ ] IP клиента уникален (не используется другим клиентом)
   - [ ] Endpoint указывает на ваш VPS:51830
   - [ ] `#@wgt:IPPort` указывает на ваш VPS:56001
   - [ ] `#@wgt:WrapKey` совпадает с `-wrap-key` на сервере
-  - [ ] `#@wgt:VKLink` — активная ссылка
 - [ ] vk-turn-proxy-server активен (`systemctl status`)
 - [ ] Порты 51830/udp и 56001/udp открыты в firewall
 - [ ] (Опционально) QR-код сгенерирован и проверен через `zbarimg`
