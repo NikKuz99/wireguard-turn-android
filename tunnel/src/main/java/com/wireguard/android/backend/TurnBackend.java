@@ -247,6 +247,14 @@ public final class TurnBackend {
     public static native void wgTurnSetVkLoginPath(String path);
     public static native String wgTurnVkLoginState();
 
+    // TZ99-QR: перенос входа VK между устройствами (docs/qr_transfer.md):
+    // экспорт — WGQT-контейнер (base64) для QR-рендера; импорт — валидация
+    // паролем и сохранение в vk_login.json; ошибка возвращается текстом
+    // (пустой строки成功的 нет); ANDROID_ID — метка устройства-источника.
+    public static native String wgTurnQrExportLogin(String password);
+    public static native String wgTurnQrImportLogin(String base64, String password);
+    public static native void wgTurnSetQrDeviceID(String id);
+
     // TZ93.3b: экран выключен — keepalive стримов при простое реже (Doze).
     public static native void wgTurnSetLowPower(boolean lowPower);
 

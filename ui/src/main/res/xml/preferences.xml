@@ -44,4 +44,12 @@
         android:summaryOff="@string/allow_remote_control_intents_summary_off"
         android:summaryOn="@string/allow_remote_control_intents_summary_on"
         android:title="@string/allow_remote_control_intents_title" />
+    <Preference
+        android:key="qr_login_export"
+        android:singleLineTitle="false"
+        android:title="@string/qr_login_transfer_export" />
+    <Preference
+        android:key="qr_login_import"
+        android:singleLineTitle="false"
+        android:title="@string/qr_login_transfer_import" />
 </androidx.preference.PreferenceScreen>

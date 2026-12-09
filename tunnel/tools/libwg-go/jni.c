@@ -27,6 +27,11 @@ extern char *wgDiagnosticsRun(char *req_json);
 extern void wgTurnSetVkLogin(char *cookie, char *account);
 extern void wgTurnSetLowPower(int on);
 extern void wgTurnSetVkLoginPath(char *path);
+extern char *wgTurnQrExportLogin(char *password, char **errOut);
+extern char *wgTurnQrImportLogin(char *b64, char *password, char **errOut);
+extern void wgTurnSetQrDeviceID(char *id);
+extern void wgTurnFreeString(char *s);
+
 extern char *wgTurnVkLoginState(void);
 
 static JavaVM *java_vm;
@@ -733,3 +738,88 @@ Java_com_wireguard_android_backend_TurnBackend_wgTurnSetLowPower(JNIEnv *env, jc
 	wgTurnSetLowPower(on ? 1 : 0);
 }
 
+/* TZ99-QR: JNI-слой qrtransfer (Go-экспорты — qrtransfer_bridge.go).
+ * Паттерн — обёртки VK-сессии выше: jstring туда-обратно, errOut-указатель
+ * для честных ошибок (не тихий фейл). */
+JNIEXPORT jstring JNICALL
+Java_com_wireguard_android_backend_TurnBackend_wgTurnQrExportLogin(JNIEnv *env, jclass c, jstring password)
+{
+	jstring jerr = NULL;
+	const char *cpassword = "";
+	if (password != NULL) {
+		cpassword = (*env)->GetStringUTFChars(env, password, NULL);
+		if (cpassword == NULL)
+			return NULL;
+	}
+	char *err = NULL;
+	char *res = wgTurnQrExportLogin((char *)cpassword, &err);
+	if (password != NULL)
+		(*env)->ReleaseStringUTFChars(env, password, cpassword);
+	if (err != NULL) {
+		jerr = (*env)->NewStringUTF(env, err);
+		free(err);
+		return jerr;
+	}
+	if (res == NULL)
+		return (*env)->NewStringUTF(env, "");
+	jstring jres = (*env)->NewStringUTF(env, res);
+	free(res);
+	return jres;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_wireguard_android_backend_TurnBackend_wgTurnQrImportLogin(JNIEnv *env, jclass c, jstring b64, jstring password)
+{
+	const char *cb64 = NULL, *cpassword = "";
+	if (b64 != NULL) {
+		cb64 = (*env)->GetStringUTFChars(env, b64, NULL);
+		if (cb64 == NULL)
+			return NULL;
+	}
+	if (password != NULL) {
+		cpassword = (*env)->GetStringUTFChars(env, password, NULL);
+		if (cpassword == NULL) {
+			if (cb64 != NULL)
+				(*env)->ReleaseStringUTFChars(env, b64, cb64);
+			return NULL;
+		}
+	}
+	char *err = NULL;
+	char *res = wgTurnQrImportLogin((char *)(cb64 ? cb64 : ""), (char *)cpassword, &err);
+	if (cb64 != NULL)
+		(*env)->ReleaseStringUTFChars(env, b64, cb64);
+	if (password != NULL)
+		(*env)->ReleaseStringUTFChars(env, password, cpassword);
+	if (err != NULL) {
+		jstring jerr = (*env)->NewStringUTF(env, err);
+		free(err);
+		return jerr;
+	}
+	if (res == NULL)
+		return (*env)->NewStringUTF(env, "");
+	jstring jres = (*env)->NewStringUTF(env, res);
+	free(res);
+	return jres;
+}
+
+JNIEXPORT void JNICALL
+Java_com_wireguard_android_backend_TurnBackend_wgTurnSetQrDeviceID(JNIEnv *env, jclass c, jstring id)
+{
+	if (id == NULL)
+		return;
+	const char *cid = (*env)->GetStringUTFChars(env, id, NULL);
+	if (cid == NULL)
+		return;
+	wgTurnSetQrDeviceID((char *)cid);
+	(*env)->ReleaseStringUTFChars(env, id, cid);
+}
+
+JNIEXPORT void JNICALL
+Java_com_wireguard_android_backend_TurnBackend_wgTurnFreeString(JNIEnv *env, jclass c, jstring s)
+{
+	/* не используется Kotlin-стороной: строки освобождаются в JNI-обёртках
+	 * (free выше); декларация оставлена для симметрии Go-экспорта. */
+	(void)env;
+	(void)c;
+	(void)s;
+}

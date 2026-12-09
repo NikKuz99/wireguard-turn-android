@@ -72,6 +72,12 @@ class SettingsActivity : AppCompatActivity() {
                 darkTheme?.parent?.removePreference(darkTheme)
                 --preferenceScreen.initialExpandedChildrenCount
             }
+            // Метка устройства-источника для QR-переноса (ANDROID_ID → Go).
+            if (Build.VERSION.SDK_INT >= 26) {
+                com.wireguard.android.backend.TurnBackend.wgTurnSetQrDeviceID(
+                    android.provider.Settings.Secure.ANDROID_ID
+                )
+            }
             if (AdminKnobs.disableConfigExport) {
                 val zipExporter = preferenceManager.findPreference<Preference>("zip_exporter")
                 zipExporter?.parent?.removePreference(zipExporter)
@@ -92,6 +98,15 @@ class SettingsActivity : AppCompatActivity() {
             }
             preferenceManager.findPreference<Preference>("log_viewer")?.setOnPreferenceClickListener {
                 startActivity(Intent(requireContext(), LogViewerActivity::class.java))
+                true
+            }
+            // TZ99-QR: перенос входа VK между устройствами (docs/qr_transfer.md).
+            preferenceManager.findPreference<Preference>("qr_login_export")?.setOnPreferenceClickListener {
+                startActivity(Intent(requireContext(), QrLoginTransferActivity::class.java).putExtra(QrLoginTransferActivity.EXTRA_MODE, QrLoginTransferActivity.MODE_EXPORT))
+                true
+            }
+            preferenceManager.findPreference<Preference>("qr_login_import")?.setOnPreferenceClickListener {
+                startActivity(Intent(requireContext(), QrLoginTransferActivity::class.java).putExtra(QrLoginTransferActivity.EXTRA_MODE, QrLoginTransferActivity.MODE_IMPORT))
                 true
             }
             val kernelModuleEnabler = preferenceManager.findPreference<Preference>("kernel_module_enabler")

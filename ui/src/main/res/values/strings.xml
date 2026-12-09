@@ -327,4 +327,28 @@
     <string name="turn_progress_done">Готово — туннель работает</string>
     <string name="turn_progress_failed">Не удалось подключиться</string>
     <string name="turn_progress_error_fmt">Ошибка: %1$s</string>
+    <!-- TZ99-QR: перенос входа VK по QR -->
+    <string name="qr_login_transfer_export">Перенести вход на другое устройство (QR)</string>
+    <string name="qr_login_transfer_import">Взять вход с другого устройства (QR)</string>
+    <string name="qr_login_export_title">Перенос входа VK</string>
+    <string name="qr_login_import_title">Импорт входа VK</string>
+    <string name="qr_login_export_show_hint">Отсканируйте этот QR на втором устройстве (wg-turn → Настройки → Взять вход с другого устройства).</string>
+    <string name="qr_login_export_warning">QR содержит вход в ваш аккаунт VK: не сохраняйте скриншоты и не показывайте посторонним. На втором устройстве введите тот же пароль.</string>
+    <string name="qr_login_import_hint">Способ получения QR: скан с экрана первого устройства, файл-изображение или вставка текста.</string>
+    <string name="qr_login_import_scan">Сканировать QR</string>
+    <string name="qr_login_import_file">Файл / фото QR</string>
+    <string name="qr_login_import_paste">Вставить текст</string>
+    <string name="qr_login_import_paste_title">Вставьте данные QR</string>
+    <string name="qr_login_import_empty">Пустой ввод — нечего импортировать.</string>
+    <string name="qr_login_import_unreadable">Файл не читается или QR не распознан.</string>
+    <string name="qr_login_import_failed">Импорт не удался.</string>
+    <string name="qr_login_import_done">Вход перенесён — туннель готов к включению.</string>
+    <string name="qr_login_password_title">Пароль переноса</string>
+    <string name="qr_login_password_hint">Пароль (4+ символов)</string>
+    <string name="qr_login_password_repeat">Повторите пароль</string>
+    <string name="qr_login_password_short">Пароль короче 4 символов.</string>
+    <string name="qr_login_password_mismatch">Пароли не совпадают.</string>
+    <string name="qr_login_error_title">Перенос входа</string>
+    <string name="qr_login_error_no_session">Нет сохранённого входа VK — сначала войдите.</string>
+    <string name="qr_login_render_error">QR не построился (контейнер слишком большой?).</string>
 </resources>
