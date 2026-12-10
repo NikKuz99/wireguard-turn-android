@@ -98,7 +98,13 @@ class QrLoginTransferActivity : AppCompatActivity() {
     }
 
     private fun renderQr(container: LinearLayout, b64: String) {
-        val bitmap = encodeQrBitmap(Base64NoImport.decode(b64))
+        // TZ105.1: QR рендерим из base64-СТРОКИ (только ASCII). Байтовый режим
+        // через ISO-8859-1 ломался на живых сканерах: zxing encode(String) смешивает
+        // NUMERIC/ALPHANUMERIC/BYTE сегменты, а декодер камеры (guessEncoding)
+        // разваливает невалидный UTF-8 в '?' (0x3F) — байты терялись. base64-ASCII
+        // читается любым сканером/кодировкой одинаково. Ёмкость: 1103→~1471Б
+        // (худший 1924→~2566Б < 2953Б v40-L), расчёт в docs/qr_transfer.md.
+        val bitmap = encodeQrBitmap(b64.toByteArray(Charsets.US_ASCII))
         if (bitmap == null) {
             showError(getString(R.string.qr_login_render_error))
             return
@@ -120,9 +126,8 @@ class QrLoginTransferActivity : AppCompatActivity() {
     }
 
     /**
-     * Байтовый режим QR (v40-L = 2953 Б): кодируем сырые байты контейнера
-     * через ISO-8859-1-транслитерацию — zxing пишет их байтовым режимом,
-     * без base64-надстройки (экономия ёмкости ~25%).
+     * QR из base64-ASCII (TZ105.1): US-ASCII строка кодируется zxing
+     * текстовым/байтовым режимом корректно для любых сканеров.
      */
     private fun encodeQrBitmap(bytes: ByteArray): Bitmap? = try {
         val hints: Map<EncodeHintType, Int> = mapOf(EncodeHintType.MARGIN to 4)
@@ -213,13 +218,15 @@ class QrLoginTransferActivity : AppCompatActivity() {
     }
 
     private fun decodeTextFile(bytes: ByteArray): String? {
-        val s = String(bytes, Charsets.UTF_8).trim()
-        return if (s.startsWith("WGQT") || s.isNotEmpty()) s else null
+        // TZ105.1: raw-контейнер (бинарный файл с байтами >= 0x80) читаем
+        // как Latin-1 — code points совпадают с байтами побайтно.
+        val s = String(bytes, Charsets.ISO_8859_1).trim()
+        return if (s.isNotEmpty()) s else null
     }
 
     private fun askPastedContainer() {
         val input = EditText(this).apply {
-            hint = "WGQT…/base64"
+            hint = "WGQT…/base64/WGQT-base64"
             setSingleLine(false)
             maxLines = 6
         }
@@ -232,10 +239,23 @@ class QrLoginTransferActivity : AppCompatActivity() {
     }
 
     fun importFromText(text: String) {
-        val b64 = text.trim()
-        if (b64.isEmpty()) {
+        // TZ105.1: единый путь импорта. Сырой контейнер сканер отдаёт как
+        // строку Latin-1 (байты 0..255 в code points 0..255): если после trim
+        // строка начинается с "WGQT" — это raw-контейнер, восстановим байты
+        // через ISO-8859-1 и закодируем в base64 для моста; иначе считаем
+        // вводом уже base64. Совместимо и со старыми QR (raw), и с новыми
+        // (base64), и с файлом/вставкой.
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) {
             showError(getString(R.string.qr_login_import_empty))
             return
+        }
+        val b64 = if (trimmed.startsWith("WGQT")) {
+            android.util.Base64.encodeToString(
+                trimmed.toByteArray(Charsets.ISO_8859_1),
+                android.util.Base64.NO_WRAP)
+        } else {
+            trimmed
         }
         askPassword(confirmation = false) { password ->
             if (password == null) {

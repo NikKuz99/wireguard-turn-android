@@ -20,6 +20,7 @@ import "C"
 import (
 	"encoding/base64"
 	"encoding/json"
+	"strings"
 	"unsafe"
 
 	"golang.zx2c4.com/wireguard/android/qrtransfer"
@@ -55,14 +56,28 @@ func wgTurnQrExportLogin(passwordC *C.char, errOut **C.char) *C.char {
 func wgTurnQrImportLogin(b64C *C.char, passwordC *C.char, errOut **C.char) *C.char {
 	b64 := C.GoString(b64C)
 	password := C.GoString(passwordC)
-	packed, err := base64.StdEncoding.DecodeString(b64)
+	// TZ105.1: base64 может нести переносы строк (сканеры/файлы) — чистим.
+	norm := strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' || r == ' ' || r == '\t' {
+			return -1
+		}
+		return r
+	}, b64)
+	packed, err := base64.StdEncoding.DecodeString(norm)
 	if err != nil {
-		*errOut = C.CString("QR не читается (не base64-контейнер)")
+		// TZ105.1: конкретная ошибка — «не контейнер WGQT»: юзер видел
+		// «не base64-контейнер» и на валидном raw-контейнере (баг 10.12).
+		*errOut = C.CString("QR не читается: не контейнер WGQT и не base64 — " +
+			"переэкспортируйте на устройстве-источнике (1.9.4 QR ломался на живых сканерах)")
+		return nil
+	}
+	if len(packed) < len(qrtransfer.Magic) || string(packed[:len(qrtransfer.Magic)]) != qrtransfer.Magic {
+		*errOut = C.CString("не контейнер WGQT: ожидается магия WGQT в начале")
 		return nil
 	}
 	sess, err := qrtransfer.ImportPacked(packed, password)
 	if err != nil {
-		*errOut = C.CString(err.Error())
+		*errOut = C.CString(err.Error()) // «неверный пароль или повреждённый QR» — уже конкретно
 		return nil
 	}
 	vkLoginStore.save(sess.Cookie, sess.Account)
